@@ -108,6 +108,22 @@ pub fn is_strict_kex_marker(name: &str) -> bool {
     name == STRICT_KEX_CLIENT_MARKER || name == STRICT_KEX_SERVER_MARKER
 }
 
+/// Whether `name` is a post-quantum key exchange: one of the PQ/T hybrids
+/// (ML-KEM or Streamlined NTRU Prime combined with X25519 or a NIST curve),
+/// whose shared secret stays safe against a quantum adversary recording the
+/// session today. The set OpenSSH marks `KEX_IS_PQ`, plus RFC 10042's
+/// `mlkem1024nistp384-sha384`.
+pub fn is_post_quantum_kex(name: &str) -> bool {
+    matches!(
+        name,
+        "mlkem1024nistp384-sha384"
+            | "mlkem768x25519-sha256"
+            | "mlkem768nistp256-sha256"
+            | "sntrup761x25519-sha512"
+            | "sntrup761x25519-sha512@openssh.com"
+    )
+}
+
 /// Sensible default algorithm lists matching modern OpenSSH.
 pub mod defaults {
     use super::{STRICT_KEX_CLIENT_MARKER, STRICT_KEX_SERVER_MARKER};

@@ -1024,7 +1024,7 @@ mod imp {
     fn warn_weak_kex(neg: &puressh::hazmat::transport::Negotiated, rekey: bool) {
         static PQ_SEEN: AtomicBool = AtomicBool::new(false);
         static WARNED: AtomicBool = AtomicBool::new(false);
-        let pq = neg.kex.starts_with("mlkem") || neg.kex.starts_with("sntrup");
+        let pq = puressh::hazmat::transport::is_post_quantum_kex(&neg.kex);
         if pq {
             PQ_SEEN.store(true, Ordering::Relaxed);
             return;

@@ -99,10 +99,11 @@ const LEGACY_KEX: &[&str] = &[
     "diffie-hellman-group1-sha1",
 ];
 
-/// Modern key exchanges OpenSSH 10.6 supports but leaves out of its default
-/// `KexAlgorithms` (`myproposal.h`): likewise only used when configured
-/// (`KexAlgorithms +mlkem768nistp256-sha256`).
-const OPT_IN_KEX: &[&str] = &["mlkem768nistp256-sha256"];
+/// Modern key exchanges left out of the default `KexAlgorithms`: likewise
+/// only used when configured (`KexAlgorithms +mlkem768nistp256-sha256`).
+/// `mlkem768nistp256-sha256` as in OpenSSH 10.6 (`myproposal.h`);
+/// `mlkem1024nistp384-sha384` (RFC 10042), which OpenSSH lacks.
+const OPT_IN_KEX: &[&str] = &["mlkem768nistp256-sha256", "mlkem1024nistp384-sha384"];
 
 /// Every key exchange OpenSSH 10.6 knows, in the order its `ssh -Q kex`
 /// lists them (`kex-names.c`). Gives `-Q kex` the same order here, and
@@ -667,8 +668,11 @@ mod tests {
 
     #[test]
     fn kex_names_listed_in_openssh_order() {
-        // `ssh -Q kex` of OpenSSH 10.6 (all of which are implemented).
-        assert_eq!(known_names(AlgoCategory::Kex), OPENSSH_KEX);
+        // `ssh -Q kex` of OpenSSH 10.6 (all of which are implemented), then
+        // the ones OpenSSH lacks.
+        let mut want = OPENSSH_KEX.to_vec();
+        want.push("mlkem1024nistp384-sha384");
+        assert_eq!(known_names(AlgoCategory::Kex), want);
     }
 
     #[test]

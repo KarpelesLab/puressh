@@ -1119,13 +1119,7 @@ fn collect_credentials(
 
 /// Whether a key exchange is post-quantum (OpenSSH's `KEX_IS_PQ` ones).
 fn is_pq_kex(name: &str) -> bool {
-    matches!(
-        name,
-        "mlkem768x25519-sha256"
-            | "mlkem768nistp256-sha256"
-            | "sntrup761x25519-sha512"
-            | "sntrup761x25519-sha512@openssh.com"
-    )
+    puressh::hazmat::transport::is_post_quantum_kex(name)
 }
 
 /// A keyboard-interactive responder (RFC 4256) backed by the terminal: prints

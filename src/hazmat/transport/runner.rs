@@ -32,6 +32,7 @@ use crate::kex::{
     ecdh::{EcdhSha2Nistp256, EcdhSha2Nistp384, EcdhSha2Nistp521},
     mlkem768nistp256::MlKem768Nistp256Sha256,
     mlkem768x25519::MlKem768X25519Sha256,
+    mlkem1024nistp384::MlKem1024Nistp384Sha384,
     sntrup761x25519::Sntrup761X25519Sha512,
 };
 use crate::mac::{SshMac, mac_by_name};
@@ -148,6 +149,9 @@ enum KexBackend {
     /// `mlkem768nistp256-sha256` — hybrid ML-KEM-768 + P-256 (OpenSSH
     /// 10.6, configured only).
     MlKem768Nistp256,
+    /// `mlkem1024nistp384-sha384` — hybrid ML-KEM-1024 + P-384 (RFC 10042;
+    /// not in OpenSSH 10.6).
+    MlKem1024Nistp384,
     /// `sntrup761x25519-sha512` (also `…@openssh.com`) — hybrid
     /// Streamlined NTRU Prime + X25519 (OpenSSH 8.5+).
     Sntrup761X25519,
@@ -169,6 +173,7 @@ impl KexBackend {
             "diffie-hellman-group-exchange-sha1" => Ok(Self::GexSha1),
             "mlkem768x25519-sha256" => Ok(Self::MlKem768X25519),
             "mlkem768nistp256-sha256" => Ok(Self::MlKem768Nistp256),
+            "mlkem1024nistp384-sha384" => Ok(Self::MlKem1024Nistp384),
             "sntrup761x25519-sha512" | "sntrup761x25519-sha512@openssh.com" => {
                 Ok(Self::Sntrup761X25519)
             }
@@ -246,6 +251,7 @@ enum ClientStateInner {
     /// blow up every state-machine slot by ~2.4 KB.
     MlKem768X25519(Box<crate::kex::mlkem768x25519::ClientState>),
     MlKem768Nistp256(Box<crate::kex::mlkem768nistp256::ClientState>),
+    MlKem1024Nistp384(Box<crate::kex::mlkem1024nistp384::ClientState>),
     Sntrup761X25519(Box<crate::kex::sntrup761x25519::ClientState>),
 }
 
@@ -875,6 +881,13 @@ impl KexRunner {
                 let (s, out) = MlKem768Nistp256Sha256::client_init(rng);
                 (ClientStateInner::MlKem768Nistp256(Box::new(s)), out.payload)
             }
+            KexBackend::MlKem1024Nistp384 => {
+                let (s, out) = MlKem1024Nistp384Sha384::client_init(rng);
+                (
+                    ClientStateInner::MlKem1024Nistp384(Box::new(s)),
+                    out.payload,
+                )
+            }
             KexBackend::Sntrup761X25519 => {
                 let (s, out) = Sntrup761X25519Sha512::client_init(rng);
                 (ClientStateInner::Sntrup761X25519(Box::new(s)), out.payload)
@@ -990,6 +1003,14 @@ impl KexRunner {
             }
             KexBackend::MlKem768Nistp256 => {
                 let mut out = MlKem768Nistp256Sha256::server_reply(rng, payload, hk, &ctx)?;
+                (
+                    core::mem::take(&mut out.payload),
+                    core::mem::take(&mut out.kex.k),
+                    core::mem::take(&mut out.kex.h),
+                )
+            }
+            KexBackend::MlKem1024Nistp384 => {
+                let mut out = MlKem1024Nistp384Sha384::server_reply(rng, payload, hk, &ctx)?;
                 (
                     core::mem::take(&mut out.payload),
                     core::mem::take(&mut out.kex.k),
@@ -1132,6 +1153,15 @@ impl KexRunner {
                 };
                 let mut out =
                     MlKem768Nistp256Sha256::client_finish(*st, payload, verifier_ref, &ctx)?;
+                (core::mem::take(&mut out.k), core::mem::take(&mut out.h))
+            }
+            KexBackend::MlKem1024Nistp384 => {
+                let st = match state {
+                    ClientStateInner::MlKem1024Nistp384(s) => s,
+                    _ => return Err(Error::Protocol("client state type mismatch")),
+                };
+                let mut out =
+                    MlKem1024Nistp384Sha384::client_finish(*st, payload, verifier_ref, &ctx)?;
                 (core::mem::take(&mut out.k), core::mem::take(&mut out.h))
             }
             KexBackend::Sntrup761X25519 => {
@@ -1522,7 +1552,9 @@ fn kdf(
         | KexBackend::Gex
         | KexBackend::MlKem768X25519
         | KexBackend::MlKem768Nistp256 => derive_with::<Sha256>(k, h, sid, letter, n),
-        KexBackend::EcdhP384 => derive_with::<Sha384>(k, h, sid, letter, n),
+        KexBackend::EcdhP384 | KexBackend::MlKem1024Nistp384 => {
+            derive_with::<Sha384>(k, h, sid, letter, n)
+        }
         KexBackend::Dh1Sha1 | KexBackend::Dh14Sha1 | KexBackend::GexSha1 => {
             derive_with::<purecrypto::hash::Sha1>(k, h, sid, letter, n)
         }
@@ -1772,6 +1804,18 @@ mod tests {
         let advert = || {
             make_advert_with_kex(
                 "mlkem768nistp256-sha256",
+                "aes256-gcm@openssh.com",
+                "hmac-sha2-256",
+            )
+        };
+        run_loopback_adverts(advert(), advert());
+    }
+
+    #[test]
+    fn loopback_mlkem1024nistp384() {
+        let advert = || {
+            make_advert_with_kex(
+                "mlkem1024nistp384-sha384",
                 "aes256-gcm@openssh.com",
                 "hmac-sha2-256",
             )

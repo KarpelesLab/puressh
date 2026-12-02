@@ -925,9 +925,9 @@ mod tests {
         use crate::transport::KexInit;
         use crate::transport::kex::{KexAlgorithms, STRICT_KEX_SERVER_MARKER};
         let kex: &[&str] = if strict {
-            &["curve25519-sha256", STRICT_KEX_SERVER_MARKER]
+            &["mlkem768x25519-sha256", STRICT_KEX_SERVER_MARKER]
         } else {
-            &["curve25519-sha256"]
+            &["mlkem768x25519-sha256"]
         };
         let algs = KexAlgorithms {
             kex,

@@ -6789,7 +6789,7 @@ mod tests {
         rng.fill_bytes(&mut cookie);
         let client_init = {
             let algs = KexAlgorithms {
-                kex: &["curve25519-sha256"],
+                kex: &["mlkem768x25519-sha256"],
                 server_host_key: &["ssh-ed25519"],
                 ciphers_c2s: &["chacha20-poly1305@openssh.com"],
                 ciphers_s2c: &["chacha20-poly1305@openssh.com"],
@@ -6818,7 +6818,7 @@ mod tests {
             .expect("server processes client kexinit");
         assert!(!adv.completed);
         let neg = runner.negotiated().expect("negotiated");
-        assert_eq!(neg.kex, "curve25519-sha256");
+        assert_eq!(neg.kex, "mlkem768x25519-sha256");
         assert_eq!(neg.host_key, "ssh-ed25519");
     }
 

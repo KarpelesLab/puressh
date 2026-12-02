@@ -128,17 +128,39 @@ pub fn is_post_quantum_kex(name: &str) -> bool {
 pub mod defaults {
     use super::{STRICT_KEX_CLIENT_MARKER, STRICT_KEX_SERVER_MARKER};
 
-    /// KEX algorithms in preference order. The trailing two entries
-    /// (`kex-strict-{c,s}-v00@openssh.com`) are *signalling* names rather
-    /// than negotiable algorithms — they tell the peer this side supports
-    /// strict-kex (Terrapin / CVE-2023-48795). They are intentionally last
-    /// so they cannot win the negotiation; the
+    /// KEX algorithms in preference order: post-quantum hybrids only (see
+    /// [`super::is_post_quantum_kex`]), so a peer that cannot do one is
+    /// refused ("no matching key exchange method") rather than recorded
+    /// today for decryption later. Classical exchanges are in
+    /// [`CLASSICAL_KEX`], for callers that configure them.
+    ///
+    /// ML-KEM-1024 + P-384 (the CNSA 2.0 level, RFC 10042) comes first, then
+    /// the hybrids OpenSSH offers. Every entry pairs the post-quantum KEM
+    /// with an elliptic-curve exchange, so the session stays protected if
+    /// either half falls.
+    ///
+    /// The trailing two entries (`kex-strict-{c,s}-v00@openssh.com`) are
+    /// *signalling* names rather than negotiable algorithms — they tell the
+    /// peer this side supports strict-kex (Terrapin / CVE-2023-48795). They
+    /// are intentionally last so they cannot win the negotiation; the
     /// [`crate::transport::kexinit::negotiate`] picker also skips them when
     /// choosing a real KEX.
     pub const KEX: &[&str] = &[
+        "mlkem1024nistp384-sha384",
         "mlkem768x25519-sha256",
         "sntrup761x25519-sha512",
         "sntrup761x25519-sha512@openssh.com",
+        "mlkem768nistp256-sha256",
+        STRICT_KEX_CLIENT_MARKER,
+        STRICT_KEX_SERVER_MARKER,
+    ];
+
+    /// Classical (not post-quantum) key exchanges still implemented for
+    /// peers that lack a hybrid (before OpenSSH 8.5, most network
+    /// equipment), in the order OpenSSH prefers them. Never offered unless
+    /// configured: `KexAlgorithms +curve25519-sha256`, or a library
+    /// `kex_algorithms` list that names them.
+    pub const CLASSICAL_KEX: &[&str] = &[
         "curve25519-sha256",
         "curve25519-sha256@libssh.org",
         "ecdh-sha2-nistp256",
@@ -148,8 +170,6 @@ pub mod defaults {
         "diffie-hellman-group16-sha512",
         "diffie-hellman-group18-sha512",
         "diffie-hellman-group14-sha256",
-        STRICT_KEX_CLIENT_MARKER,
-        STRICT_KEX_SERVER_MARKER,
     ];
 
     /// Server host-key algorithms in preference order.

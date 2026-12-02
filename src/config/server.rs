@@ -3092,11 +3092,11 @@ HostKeyAlgorithms ssh-ed25519,rsa-sha2-512
     #[test]
     fn kex_remove_modifier_keeps_nonempty() {
         // `-` removes by glob from the defaults; the result must be non-empty.
-        let src = "Port 22\nKexAlgorithms -diffie-hellman-group*\n";
+        let src = "Port 22\nKexAlgorithms -sntrup*\n";
         let cfg = SshServerConfig::parse(src).unwrap().global;
         let kex = cfg.kex_algorithms.unwrap();
-        assert!(kex.iter().all(|k| !k.starts_with("diffie-hellman-group")));
-        assert!(kex.iter().any(|k| k == "curve25519-sha256"));
+        assert!(kex.iter().all(|k| !k.starts_with("sntrup")));
+        assert!(kex.iter().any(|k| k == "mlkem768x25519-sha256"));
     }
 
     #[test]

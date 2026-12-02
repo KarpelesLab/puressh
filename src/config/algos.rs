@@ -99,12 +99,6 @@ const LEGACY_KEX: &[&str] = &[
     "diffie-hellman-group1-sha1",
 ];
 
-/// Modern key exchanges left out of the default `KexAlgorithms`: likewise
-/// only used when configured (`KexAlgorithms +mlkem768nistp256-sha256`).
-/// `mlkem768nistp256-sha256` as in OpenSSH 10.6 (`myproposal.h`);
-/// `mlkem1024nistp384-sha384` (RFC 10042), which OpenSSH lacks.
-const OPT_IN_KEX: &[&str] = &["mlkem768nistp256-sha256", "mlkem1024nistp384-sha384"];
-
 /// Every key exchange OpenSSH 10.6 knows, in the order its `ssh -Q kex`
 /// lists them (`kex-names.c`). Gives `-Q kex` the same order here, and
 /// names the ones a config may mention that this build lacks.
@@ -144,8 +138,8 @@ pub fn known_names(cat: AlgoCategory) -> Vec<&'static str> {
         // In OpenSSH's `-Q kex` order, then any it does not list.
         AlgoCategory::Kex => {
             let mut ours = kex_names();
+            ours.extend_from_slice(defaults::CLASSICAL_KEX);
             ours.extend_from_slice(LEGACY_KEX);
-            ours.extend_from_slice(OPT_IN_KEX);
             let mut v = Vec::with_capacity(ours.len());
             for &name in OPENSSH_KEX {
                 if ours.contains(&name) {
@@ -647,23 +641,33 @@ mod tests {
     }
 
     #[test]
-    fn mlkem768nistp256_is_opt_in() {
-        // As in OpenSSH 10.6: supported, never a default.
-        let name = "mlkem768nistp256-sha256";
-        assert!(known_names(AlgoCategory::Kex).contains(&name));
-        assert!(!default_list(AlgoCategory::Kex).contains(&name));
+    fn default_kex_is_post_quantum_only() {
+        let defaults = default_list(AlgoCategory::Kex);
+        assert_eq!(defaults[0], "mlkem1024nistp384-sha384");
+        assert!(defaults.contains(&"mlkem768nistp256-sha256"));
+        assert!(
+            defaults
+                .iter()
+                .all(|n| crate::transport::kex::is_post_quantum_kex(n))
+        );
         let kex = |a: &str| resolve_algo_list(AlgoCategory::Kex, &args(a), 1, "KexAlgorithms");
-        let got = kex("+mlkem768nistp256-sha256").unwrap();
-        assert_eq!(got.last().map(String::as_str), Some(name));
-        assert_eq!(got.len(), default_list(AlgoCategory::Kex).len() + 1);
-        let got = kex("^mlkem768nistp256-sha256").unwrap();
-        assert_eq!(got[0], name);
-        assert_eq!(kex(name).unwrap(), vec![name]);
-        // `-mlkem*` strips the default X25519 hybrid; there is no P-256 one
-        // to remove.
+        // Classical exchanges stay namable, appended for old peers.
+        let got = kex("+curve25519-sha256,ecdh-sha2-nistp384").unwrap();
+        assert_eq!(&got[..defaults.len()], &defaults[..]);
+        assert_eq!(
+            &got[defaults.len()..],
+            ["curve25519-sha256", "ecdh-sha2-nistp384"]
+        );
+        assert_eq!(kex("curve25519-sha256").unwrap(), vec!["curve25519-sha256"]);
+        // `-mlkem*` leaves the NTRU Prime hybrids.
         let got = kex("-mlkem*").unwrap();
-        assert!(!got.iter().any(|n| n.starts_with("mlkem")));
-        assert_eq!(got.len(), default_list(AlgoCategory::Kex).len() - 1);
+        assert_eq!(
+            got,
+            [
+                "sntrup761x25519-sha512",
+                "sntrup761x25519-sha512@openssh.com"
+            ]
+        );
     }
 
     #[test]

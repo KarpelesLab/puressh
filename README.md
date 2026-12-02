@@ -85,9 +85,14 @@ cargo add puressh --features server
 - **`no_std` friendly.** The protocol core (packet codec, KEX, cipher/MAC
   adapters, key parsing) builds without `std`; only the convenience I/O and the
   client/server/CLI layers require it.
-- **Modern algorithms first**, including the post-quantum hybrid KEXes
-  (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`). Legacy algorithms are present only where they
-  remain useful for interop.
+- **Post-quantum key exchange only, by default.** Client and server offer
+  nothing but the PQ/T hybrids (`mlkem1024nistp384-sha384`,
+  `mlkem768x25519-sha256`, `sntrup761x25519-sha512`,
+  `mlkem768nistp256-sha256`), so a session is never recorded under a
+  classical-only exchange. A peer without one (before OpenSSH 8.5, much
+  network equipment) is refused unless the classical exchanges are
+  configured back in: `KexAlgorithms +curve25519-sha256,ecdh-sha2-nistp256`.
+  Legacy algorithms are present only where they remain useful for interop.
 - **Auditable surface.** Small modules, narrow public types, every algorithm
   identifier tracked back to its RFC.
 
@@ -95,11 +100,11 @@ cargo add puressh --features server
 
 | Category    | Algorithm                                |
 |-------------|------------------------------------------|
-| KEX (PQ)    | `mlkem768x25519-sha256` (ML-KEM-768 + X25519 hybrid), `sntrup761x25519-sha512` (+ its `@openssh.com` name; Streamlined NTRU Prime + X25519), `mlkem768nistp256-sha256` (ML-KEM-768 + P-256 hybrid; not a default, as in OpenSSH 10.6), `mlkem1024nistp384-sha384` (ML-KEM-1024 + P-384 hybrid, RFC 10042; not in OpenSSH) |
-| KEX         | `curve25519-sha256`, `curve25519-sha256@libssh.org` |
-| KEX         | `ecdh-sha2-nistp{256,384,521}`           |
-| KEX         | `diffie-hellman-group{14,16,18}-sha{256,512}` |
-| KEX         | `diffie-hellman-group-exchange-sha256`   |
+| KEX (PQ, the defaults) | `mlkem1024nistp384-sha384` (ML-KEM-1024 + P-384 hybrid, RFC 10042; not in OpenSSH), `mlkem768x25519-sha256` (ML-KEM-768 + X25519 hybrid), `sntrup761x25519-sha512` (+ its `@openssh.com` name; Streamlined NTRU Prime + X25519), `mlkem768nistp256-sha256` (ML-KEM-768 + P-256 hybrid) |
+| KEX (classical, configured only) | `curve25519-sha256`, `curve25519-sha256@libssh.org` |
+| KEX (classical, configured only) | `ecdh-sha2-nistp{256,384,521}`           |
+| KEX (classical, configured only) | `diffie-hellman-group{14,16,18}-sha{256,512}` |
+| KEX (classical, configured only) | `diffie-hellman-group-exchange-sha256`   |
 | Host key    | `ssh-ed25519`                            |
 | Host key    | `ecdsa-sha2-nistp{256,384,521}`          |
 | Host key    | `rsa-sha2-256`, `rsa-sha2-512`, `ssh-rsa` (with auto-upgrade via `server-sig-algs`) |

@@ -20,6 +20,8 @@ mod ecdsa;
 mod ed25519;
 #[cfg(feature = "alloc")]
 mod mldsa;
+#[cfg(feature = "alloc")]
+pub mod mldsa87es384;
 pub(crate) mod rsa;
 #[cfg(feature = "alloc")]
 pub mod sk;
@@ -63,6 +65,8 @@ pub use mldsa::MlDsa44Ed25519HostKey;
 #[cfg(feature = "alloc")]
 pub(crate) use mldsa::public_from_seeds as mldsa44_ed25519_public;
 #[cfg(feature = "alloc")]
+pub use mldsa87es384::MlDsa87Es384HostKey;
+#[cfg(feature = "alloc")]
 pub use rsa::{RsaSha1HostKey, RsaSha2_256HostKey, RsaSha2_512HostKey};
 #[cfg(feature = "alloc")]
 pub use sk::{SkEcdsaP256Key, SkEd25519Key};
@@ -86,7 +90,24 @@ pub const HOST_KEY_VERIFY_NAMES: &[&str] = &[
     "rsa-sha2-512",
     "rsa-sha2-256",
     "ssh-mldsa44-ed25519",
+    "ssh-mldsa87-es384",
 ];
+
+/// The post-quantum signature algorithms: the composites that pair ML-DSA
+/// (FIPS 204) with an elliptic-curve signature, both of which must verify.
+/// A certificate counts by its own key type; its CA signature is judged
+/// separately, by the plain names.
+pub const POST_QUANTUM_SIGNATURE_NAMES: &[&str] = &[
+    "ssh-mldsa87-es384",
+    "ssh-mldsa44-ed25519",
+    "ssh-mldsa44-ed25519-cert",
+];
+
+/// Whether `name` is a post-quantum signature (or certificate key)
+/// algorithm: one of [`POST_QUANTUM_SIGNATURE_NAMES`].
+pub fn is_post_quantum_algorithm(name: &str) -> bool {
+    POST_QUANTUM_SIGNATURE_NAMES.contains(&name)
+}
 
 /// OpenSSH certificate host-key / signature algorithm names this build can
 /// verify, in descending preference order. These are the names advertised in
@@ -163,6 +184,7 @@ pub(crate) fn host_key_verify_by_name(
     match name {
         "ssh-ed25519" => Ok(Box::new(Ed25519HostKey::from_public_blob(blob)?)),
         "ssh-mldsa44-ed25519" => Ok(Box::new(MlDsa44Ed25519HostKey::from_public_blob(blob)?)),
+        "ssh-mldsa87-es384" => Ok(Box::new(MlDsa87Es384HostKey::from_public_blob(blob)?)),
         "ecdsa-sha2-nistp256" => Ok(Box::new(EcdsaP256HostKey::from_public_blob(blob)?)),
         "ecdsa-sha2-nistp384" => Ok(Box::new(EcdsaP384HostKey::from_public_blob(blob)?)),
         "ecdsa-sha2-nistp521" => Ok(Box::new(EcdsaP521HostKey::from_public_blob(blob)?)),

@@ -424,6 +424,10 @@ pub struct ClientOptions {
     pub host_key_algorithms: Option<Vec<String>>,
     /// `PubkeyAcceptedAlgorithms` — resolved publickey-auth signature list.
     pub pubkey_accepted_algorithms: Option<Vec<String>>,
+    /// `PubkeyPostQuantumOnly` (puressh; default no): authenticate only
+    /// with post-quantum keys — `PubkeyAcceptedAlgorithms` is narrowed to
+    /// them ([`crate::config::post_quantum_algorithms`]).
+    pub pubkey_post_quantum_only: Option<bool>,
     /// `CASignatureAlgorithms` — resolved set of signature algorithms accepted
     /// from a CA when verifying a host certificate. `None` ⇒ built-in default
     /// (`algos::CA_SIGNATURE_DEFAULTS`).
@@ -1242,6 +1246,10 @@ fn apply_keyword(opts: &mut ClientOptions, line: &ParsedLine) -> Result<(), Conf
                 "PubkeyAcceptedAlgorithms",
             )?);
         }
+        "pubkeypostquantumonly" => {
+            let v = parse_yes_no(line)?;
+            opts.pubkey_post_quantum_only.get_or_insert(v);
+        }
         "proxycommand" => {
             // The whole rest of the line is the command. The literal `none`
             // (case-insensitive) disables any inherited ProxyCommand.
@@ -1989,6 +1997,7 @@ fn merge_into(dst: &mut ClientOptions, src: &ClientOptions) {
     take_scalar!(kex_algorithms);
     take_scalar!(host_key_algorithms);
     take_scalar!(pubkey_accepted_algorithms);
+    take_scalar!(pubkey_post_quantum_only);
     take_scalar!(ca_signature_algorithms);
     // Whichever of the two was obtained first excludes the other.
     if dst.proxy_jump.is_none() {
@@ -2759,6 +2768,16 @@ Host gw
             eff.pubkey_accepted_algorithms.as_deref(),
             Some(&["ssh-ed25519".to_string(), "rsa-sha2-512".to_string()][..])
         );
+    }
+
+    #[test]
+    fn pubkey_post_quantum_only_first_value_wins() {
+        let cfg = SshClientConfig::parse(
+            "Host pq\n  PubkeyPostQuantumOnly yes\nHost *\n  PubkeyPostQuantumOnly no\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.lookup("pq").pubkey_post_quantum_only, Some(true));
+        assert_eq!(cfg.lookup("other").pubkey_post_quantum_only, Some(false));
     }
 
     #[test]

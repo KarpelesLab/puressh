@@ -3797,6 +3797,8 @@ pub fn host_key_type_label(key_blob: &[u8]) -> String {
         "DSA"
     } else if name.starts_with("ssh-mldsa44-ed25519") {
         "MLDSA44-ED25519"
+    } else if name.starts_with("ssh-mldsa87-es384") {
+        "MLDSA87-ES384"
     } else {
         return name.to_string();
     };
@@ -4039,6 +4041,7 @@ fn pinned_host_key_algorithms(pin: &[u8], over: Option<&[String]>) -> Result<Vec
         b"ecdsa-sha2-nistp384" => &["ecdsa-sha2-nistp384"],
         b"ecdsa-sha2-nistp521" => &["ecdsa-sha2-nistp521"],
         b"ssh-mldsa44-ed25519" => &["ssh-mldsa44-ed25519"],
+        b"ssh-mldsa87-es384" => &["ssh-mldsa87-es384"],
         _ => return Err(Error::Unsupported("pinned host key type")),
     };
     let out: Vec<String> = match over {

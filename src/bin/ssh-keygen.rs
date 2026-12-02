@@ -88,7 +88,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "usage: ssh-keygen [-q] [-a rounds] [-b bits] [-C comment] [-f output_keyfile]
                   [-m format] [-N new_passphrase] [-O option]
-                  [-t ecdsa|ecdsa-sk|ed25519|ed25519-sk|mldsa44-ed25519|rsa]
+                  [-t ecdsa|ecdsa-sk|ed25519|ed25519-sk|mldsa44-ed25519|mldsa87-es384|rsa]
                   [-w provider] [-Z cipher]
        ssh-keygen -p [-a rounds] [-f keyfile] [-m format] [-N new_passphrase]
                    [-P old_passphrase] [-Z cipher]
@@ -662,6 +662,7 @@ fn algorithm_label(pk: &PublicKey) -> &'static str {
         PublicKey::EcdsaP521 { .. } => "ECDSA",
         PublicKey::Rsa { .. } => "RSA",
         PublicKey::MlDsa44Ed25519 { .. } => "MLDSA44-ED25519",
+        PublicKey::MlDsa87Es384 { .. } => "MLDSA87-ES384",
         PublicKey::SkEcdsaP256 { .. } => "ECDSA-SK",
         PublicKey::SkEd25519 { .. } => "ED25519-SK",
         // A key family added to the library after this binary was written.
@@ -734,6 +735,7 @@ fn default_key_file(args: &Args) -> Result<String, String> {
         "ed25519" | "ssh-ed25519" => "id_ed25519",
         "ed25519-sk" | "sk-ssh-ed25519@openssh.com" => "id_ed25519_sk",
         "mldsa44-ed25519" | "ssh-mldsa44-ed25519" => "id_mldsa44_ed25519",
+        "mldsa87-es384" | "ssh-mldsa87-es384" => "id_mldsa87_es384",
         _ => return Err(format!("{FATAL}bad key type")),
     };
     #[cfg(unix)]
@@ -779,6 +781,7 @@ fn run_generate(args: &Args) -> Result<i32, String> {
     let (ty, curve_bits) = match named {
         "ssh-ed25519" => ("ed25519".to_string(), None),
         "ssh-mldsa44-ed25519" => ("mldsa44-ed25519".to_string(), None),
+        "ssh-mldsa87-es384" => ("mldsa87-es384".to_string(), None),
         "ssh-rsa" | "rsa-sha2-256" | "rsa-sha2-512" => ("rsa".to_string(), None),
         "ecdsa-sha2-nistp256" => ("ecdsa".to_string(), Some(256)),
         "ecdsa-sha2-nistp384" => ("ecdsa".to_string(), Some(384)),
@@ -840,6 +843,7 @@ fn run_generate(args: &Args) -> Result<i32, String> {
         }
         "ed25519" => PrivateKey::generate_ed25519(&mut rng, comment),
         "mldsa44-ed25519" => PrivateKey::generate_mldsa44_ed25519(&mut rng, comment),
+        "mldsa87-es384" => PrivateKey::generate_mldsa87_es384(&mut rng, comment),
         "ecdsa" => {
             let bits = args.bits.or(curve_bits).unwrap_or(256);
             let curve = match bits {
@@ -1177,8 +1181,13 @@ fn run_export(args: &Args) -> Result<i32, String> {
     let pk = load_public(&file)?;
     let out = match format {
         "RFC4716" => pk.to_rfc4716(&user_at_host()),
-        "PKCS8" | "PEM" if matches!(pk, PublicKey::MlDsa44Ed25519 { .. }) => {
-            return Err("unsupported key type MLDSA44-ED25519".into());
+        "PKCS8" | "PEM"
+            if matches!(
+                pk,
+                PublicKey::MlDsa44Ed25519 { .. } | PublicKey::MlDsa87Es384 { .. }
+            ) =>
+        {
+            return Err(format!("unsupported key type {}", pk.type_label()));
         }
         "PKCS8" => pk.to_spki_pem(),
         "PEM" => pk.to_pem(),
@@ -1518,6 +1527,7 @@ fn known_key_type(name: &str) -> bool {
         || name.starts_with("sk-ecdsa-sha2-nistp256")
         || name.starts_with("sk-ssh-ed25519")
         || name.starts_with("ssh-mldsa44-ed25519")
+        || name.starts_with("ssh-mldsa87-es384")
         || name.starts_with("webauthn-sk-")
 }
 
@@ -2548,11 +2558,17 @@ fn run_sshfp(args: &Args, host: &str) -> Result<i32, String> {
     }
     let files: Vec<String> = match &args.file {
         Some(f) => vec![f.clone()],
-        None => ["rsa", "ecdsa", "ed25519", "mldsa44_ed25519"]
-            .iter()
-            .map(|t| format!("/etc/ssh/ssh_host_{t}_key.pub"))
-            .filter(|p| Path::new(p).exists())
-            .collect(),
+        None => [
+            "rsa",
+            "ecdsa",
+            "ed25519",
+            "mldsa44_ed25519",
+            "mldsa87_es384",
+        ]
+        .iter()
+        .map(|t| format!("/etc/ssh/ssh_host_{t}_key.pub"))
+        .filter(|p| Path::new(p).exists())
+        .collect(),
     };
     for f in files {
         let pk = load_public(&f)?;

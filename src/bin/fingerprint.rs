@@ -62,6 +62,7 @@ pub fn key_label(pk: &PublicKey) -> &'static str {
         PublicKey::EcdsaP521 { .. } => "ECDSA",
         PublicKey::Rsa { .. } => "RSA",
         PublicKey::MlDsa44Ed25519 { .. } => "MLDSA44-ED25519",
+        PublicKey::MlDsa87Es384 { .. } => "MLDSA87-ES384",
         // A key family added to the library after this binary was written.
         _ => "UNKNOWN",
     }

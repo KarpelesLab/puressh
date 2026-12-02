@@ -249,6 +249,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncServerConnection<S> {
         // would never expire) and the allowed CA signature algorithms.
         auth.set_now(crate::server::unix_now());
         auth.set_ca_signature_algorithms(self.cfg.ca_signature_algorithms.clone());
+        auth.set_pubkey_post_quantum_only(self.cfg.pubkey_post_quantum_only);
         auth.set_pubkey_auth_options(
             self.cfg.pubkey_auth_options.0,
             self.cfg.pubkey_auth_options.1,

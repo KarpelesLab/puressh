@@ -1502,7 +1502,15 @@ fn config_for_host(
     algorithms.macs = cfg_block.macs.clone();
     algorithms.kex_algorithms = cfg_block.kex_algorithms.clone();
     algorithms.host_key_algorithms = cfg_block.host_key_algorithms.clone();
-    algorithms.pubkey_accepted_algorithms = cfg_block.pubkey_accepted_algorithms.clone();
+    algorithms.pubkey_accepted_algorithms = if cfg_block.pubkey_post_quantum_only == Some(true) {
+        // PubkeyPostQuantumOnly: offer post-quantum keys only.
+        Some(puressh::config::post_quantum_algorithms(
+            puressh::config::AlgoCategory::PubkeyAccepted,
+            cfg_block.pubkey_accepted_algorithms.as_deref(),
+        ))
+    } else {
+        cfg_block.pubkey_accepted_algorithms.clone()
+    };
     algorithms.ca_signature_algorithms = cfg_block.ca_signature_algorithms.clone();
     // -o Compression / config Compression. The keyword is rejected
     // up front (in run()) when the `compress` feature is absent, so
@@ -2372,6 +2380,10 @@ fn print_config(
         out.push(format!("preferredauthentications {}", p.join(",")));
     }
     out.push(format!(
+        "pubkeypostquantumonly {}",
+        yn(c.pubkey_post_quantum_only, false)
+    ));
+    out.push(format!(
         "pubkeyacceptedalgorithms {}",
         list(
             &c.pubkey_accepted_algorithms,
@@ -2611,13 +2623,14 @@ const DEFAULT_IPQOS: (u32, u32) = (0xb8, 0x00);
 
 /// The default `IdentityFile`s, in OpenSSH's order (`~/.ssh/` names; the
 /// FIDO `_sk` ones are tried only by a build with security keys).
-const DEFAULT_IDENTITY_NAMES: [&str; 6] = [
+const DEFAULT_IDENTITY_NAMES: [&str; 7] = [
     "id_rsa",
     "id_ecdsa",
     "id_ecdsa_sk",
     "id_ed25519",
     "id_ed25519_sk",
     "id_mldsa44_ed25519",
+    "id_mldsa87_es384",
 ];
 
 /// `ssh -Z`: the public keys authentication would try, in OpenSSH's order
@@ -2726,7 +2739,7 @@ fn dump_pubkeys(cli: &Cli, cfg_block: &puressh::config::ClientOptions, identitie
 
 /// `ssh -Q KIND`: list the algorithms this build supports, one per line.
 /// The key types, each with its certificate type, in OpenSSH 10.6's `-Q
-/// key` order.
+/// key` order, then ours. An empty certificate name: the type has none.
 const KEY_TYPES: &[(&str, &str)] = &[
     ("ssh-ed25519", "ssh-ed25519-cert-v01@openssh.com"),
     (
@@ -2751,6 +2764,7 @@ const KEY_TYPES: &[(&str, &str)] = &[
         "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
     ),
     ("ssh-rsa", "ssh-rsa-cert-v01@openssh.com"),
+    ("ssh-mldsa87-es384", ""),
 ];
 
 /// The signature algorithms, with their certificate names (`-Q key-sig`):
@@ -2786,6 +2800,7 @@ const SIG_TYPES: &[(&str, &str)] = &[
     ("ssh-rsa", "ssh-rsa-cert-v01@openssh.com"),
     ("rsa-sha2-256", "rsa-sha2-256-cert-v01@openssh.com"),
     ("rsa-sha2-512", "rsa-sha2-512-cert-v01@openssh.com"),
+    ("ssh-mldsa87-es384", ""),
 ];
 
 fn run_query(kind: &str) -> Result<i32, String> {
@@ -2821,11 +2836,17 @@ fn run_query(kind: &str) -> Result<i32, String> {
         "key" => KEY_TYPES
             .iter()
             .flat_map(|(plain, cert)| [*plain, *cert])
+            .filter(|n| !n.is_empty())
             .collect(),
-        "key-cert" => KEY_TYPES.iter().map(|(_, cert)| *cert).collect(),
+        "key-cert" => KEY_TYPES
+            .iter()
+            .map(|(_, cert)| *cert)
+            .filter(|n| !n.is_empty())
+            .collect(),
         "key-sig" => SIG_TYPES
             .iter()
             .flat_map(|(plain, cert)| [*plain, *cert])
+            .filter(|n| !n.is_empty())
             .collect(),
         "sig" | "key-ca-sign" => SIG_TYPES.iter().map(|(plain, _)| *plain).collect(),
         "compression" => vec!["none", "zlib@openssh.com"],

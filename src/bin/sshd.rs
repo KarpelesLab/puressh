@@ -1061,6 +1061,7 @@ mod imp {
         "/etc/ssh/ssh_host_ecdsa_key",
         "/etc/ssh/ssh_host_ed25519_key",
         "/etc/ssh/ssh_host_mldsa44_ed25519_key",
+        "/etc/ssh/ssh_host_mldsa87_es384_key",
     ];
 
     /// The effective configuration: `-o` options first (so they win, since
@@ -1487,6 +1488,10 @@ mod imp {
             },
         );
         line("RefuseConnection", yn(opts.refuse_connection == Some(true)));
+        line(
+            "PubkeyPostQuantumOnly",
+            yn(opts.pubkey_post_quantum_only == Some(true)),
+        );
 
         // String arguments.
         line(
@@ -3735,7 +3740,11 @@ mod imp {
         permit_empty_passwords: bool,
         /// `PubkeyAcceptedAlgorithms`: signature algorithms accepted for
         /// publickey auth. `None` ⇒ everything the auth layer verifies.
+        /// Narrowed to the post-quantum ones under `PubkeyPostQuantumOnly`.
         pubkey_accepted: Option<Vec<String>>,
+        /// `PubkeyPostQuantumOnly` for this user: a certificate must also
+        /// carry a post-quantum CA signature.
+        pubkey_post_quantum_only: bool,
         /// `RequiredRSASize`: minimum RSA modulus bits for user keys.
         required_rsa_size: u32,
         /// Multi-factor chain set, resolved per-user from
@@ -4330,7 +4339,17 @@ mod imp {
                 .or(opts.permit_root_login)
                 .unwrap_or(puressh::config::PermitRootLogin::ProhibitPassword);
             self.permit_empty_passwords = opts.permit_empty_passwords == Some(true);
-            self.pubkey_accepted = opts.pubkey_accepted_algorithms.clone();
+            // PubkeyPostQuantumOnly (here per user: a Match block may set
+            // it; the global setting is also enforced by the library).
+            self.pubkey_post_quantum_only = opts.pubkey_post_quantum_only == Some(true);
+            self.pubkey_accepted = if self.pubkey_post_quantum_only {
+                Some(puressh::config::post_quantum_algorithms(
+                    puressh::config::AlgoCategory::PubkeyAccepted,
+                    opts.pubkey_accepted_algorithms.as_deref(),
+                ))
+            } else {
+                opts.pubkey_accepted_algorithms.clone()
+            };
             self.required_rsa_size = opts.required_rsa_size.unwrap_or(DEFAULT_REQUIRED_RSA_SIZE);
             self.auth_commands = AuthCommands::from_options(&opts);
             self.command_cache.clear();
@@ -4807,6 +4826,7 @@ mod imp {
                 k if k.starts_with("sk-ssh-ed25519") => "ED25519-SK",
                 k if k.starts_with("sk-ecdsa") => "ECDSA-SK",
                 k if k.starts_with("ssh-mldsa44-ed25519") => "MLDSA44-ED25519",
+                k if k.starts_with("ssh-mldsa87-es384") => "MLDSA87-ES384",
                 _ => "UNKNOWN",
             }
         }
@@ -5057,7 +5077,11 @@ mod imp {
                         let alg_ok = self
                             .pubkey_accepted
                             .as_ref()
-                            .is_none_or(|l| l.iter().any(|a| a == &algorithm));
+                            .is_none_or(|l| l.iter().any(|a| a == &algorithm))
+                            && (!self.pubkey_post_quantum_only
+                                || cert.as_ref().is_none_or(|ci| {
+                                    puressh::hostkey::is_post_quantum_algorithm(&ci.ca_algorithm)
+                                }));
                         let key_blob = cert.as_ref().map_or(public_blob.as_slice(), |ci| {
                             ci.embedded_pubkey_blob.as_slice()
                         });
@@ -5785,6 +5809,7 @@ mod imp {
                 pending_first_prompt: true,
                 permit_empty_passwords: self.permit_empty_passwords,
                 pubkey_accepted: None,
+                pubkey_post_quantum_only: false,
                 required_rsa_size: DEFAULT_REQUIRED_RSA_SIZE,
                 chains: Vec::new(),
                 satisfied: Vec::new(),
@@ -9858,6 +9883,7 @@ mod imp {
             sshd_cfg.global.host_key_algorithms.clone(),
         );
         config.pubkey_accepted_algorithms = sshd_cfg.global.pubkey_accepted_algorithms.clone();
+        config.pubkey_post_quantum_only = sshd_cfg.global.pubkey_post_quantum_only == Some(true);
 
         // RekeyLimit (startup-only): map the parsed thresholds onto the
         // server's RekeyPolicy. `default`/unset bytes keep the built-in cap;
@@ -10554,6 +10580,7 @@ mod imp {
                 pending_first_prompt: true,
                 permit_empty_passwords: false,
                 pubkey_accepted: None,
+                pubkey_post_quantum_only: false,
                 required_rsa_size: DEFAULT_REQUIRED_RSA_SIZE,
                 chains: Vec::new(),
                 satisfied: Vec::new(),

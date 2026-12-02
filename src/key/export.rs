@@ -209,7 +209,8 @@ impl PrivateKey {
 
 impl PublicKey {
     /// OpenSSH's name for the key type in messages (`sshkey_type`): `RSA`,
-    /// `ECDSA`, `ED25519`, `ECDSA-SK`, `ED25519-SK`, `MLDSA44-ED25519`.
+    /// `ECDSA`, `ED25519`, `ECDSA-SK`, `ED25519-SK`, `MLDSA44-ED25519`,
+    /// `MLDSA87-ES384`.
     pub fn type_label(&self) -> &'static str {
         type_label(self)
     }
@@ -221,6 +222,7 @@ fn type_label(pk: &PublicKey) -> &'static str {
         PublicKey::Ed25519 { .. } => "ED25519",
         PublicKey::Rsa { .. } => "RSA",
         PublicKey::MlDsa44Ed25519 { .. } => "MLDSA44-ED25519",
+        PublicKey::MlDsa87Es384 { .. } => "MLDSA87-ES384",
         PublicKey::SkEcdsaP256 { .. } => "ECDSA-SK",
         PublicKey::SkEd25519 { .. } => "ED25519-SK",
         _ => "ECDSA",
@@ -266,6 +268,7 @@ impl PublicKey {
                 point.clone(),
             ),
             PublicKey::MlDsa44Ed25519 { .. }
+            | PublicKey::MlDsa87Es384 { .. }
             | PublicKey::SkEcdsaP256 { .. }
             | PublicKey::SkEd25519 { .. } => return None,
         };

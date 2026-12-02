@@ -713,6 +713,10 @@ pub struct ServerAuth {
     /// not count against `MaxAuthTries`, and how many there were.
     max_pk_ok: u32,
     pk_ok_failures: u32,
+    /// `PubkeyPostQuantumOnly`: refuse every publickey attempt whose key (or
+    /// certificate key) is not post-quantum, and every certificate whose CA
+    /// signature is not.
+    pubkey_post_quantum_only: bool,
 }
 
 /// OpenSSH's default `max-pk-ok` (its `DEFAULT_AUTH_FAIL_MAX`).
@@ -751,7 +755,17 @@ impl ServerAuth {
             sk_verify_required: false,
             max_pk_ok: DEFAULT_MAX_PK_OK,
             pk_ok_failures: 0,
+            pubkey_post_quantum_only: false,
         }
+    }
+
+    /// `PubkeyPostQuantumOnly`: when `true`, a publickey attempt is refused
+    /// before the [`Authenticator`] sees it unless its algorithm is a
+    /// post-quantum one ([`crate::hostkey::is_post_quantum_algorithm`]), and
+    /// a user certificate only verifies with a post-quantum CA signature.
+    pub fn set_pubkey_post_quantum_only(&mut self, on: bool) -> &mut Self {
+        self.pubkey_post_quantum_only = on;
+        self
     }
 
     /// Inject the current wall-clock time (Unix seconds) used for certificate
@@ -1070,6 +1084,15 @@ impl ServerAuth {
         if self.used_keys.contains(&key_blob) {
             return self.emit_failure();
         }
+        // PubkeyPostQuantumOnly: a classical key never reaches the
+        // authenticator, probed or signed.
+        if self.pubkey_post_quantum_only && !crate::hostkey::is_post_quantum_algorithm(&algorithm) {
+            return if signature_present {
+                self.emit_failure()
+            } else {
+                self.emit_probe_failure()
+            };
+        }
 
         if !signature_present {
             // Probe (no signature). For a certificate, run the same CA
@@ -1264,7 +1287,7 @@ impl ServerAuth {
         {
             return false;
         }
-        let ca_algos: Vec<&str> = if self.ca_signature_algorithms.is_empty() {
+        let mut ca_algos: Vec<&str> = if self.ca_signature_algorithms.is_empty() {
             crate::config::algos::CA_SIGNATURE_DEFAULTS.to_vec()
         } else {
             self.ca_signature_algorithms
@@ -1272,6 +1295,16 @@ impl ServerAuth {
                 .map(|s| s.as_str())
                 .collect()
         };
+        if self.pubkey_post_quantum_only {
+            // The CA's signature is what makes the certificate's key
+            // trusted: a classical one would be forgeable by whoever can
+            // break it.
+            if self.ca_signature_algorithms.is_empty() {
+                ca_algos = alloc::vec!["ssh-mldsa87-es384", "ssh-mldsa44-ed25519"];
+            } else {
+                ca_algos.retain(|a| crate::hostkey::is_post_quantum_algorithm(a));
+            }
+        }
         cert.verify_ca_signature(&ca_algos).is_ok()
     }
 
@@ -1491,6 +1524,62 @@ mod tests {
             sa.on_packet(&password_req()).unwrap(),
             ServerStep::Disconnect(_)
         ));
+    }
+
+    struct AcceptAll;
+    impl Authenticator for AcceptAll {
+        fn evaluate(&mut self, _attempt: AuthAttempt) -> AuthDecision {
+            AuthDecision::Accept
+        }
+    }
+
+    /// A signed `publickey` request from `alice` with `key`.
+    fn signed_publickey_req(key: &dyn crate::hostkey::HostKey, session_id: &[u8]) -> Vec<u8> {
+        let algorithm = key.algorithm();
+        let public_blob = key.public_blob();
+        let signed = crate::auth::message::publickey_signed_data(
+            session_id,
+            "alice",
+            "ssh-connection",
+            algorithm,
+            &public_blob,
+        );
+        UserauthRequest {
+            user: "alice".into(),
+            service: "ssh-connection".into(),
+            method: AuthMethodPayload::PublicKey {
+                signature_present: true,
+                algorithm: algorithm.into(),
+                public_blob,
+                signature: Some(key.sign(&signed).unwrap()),
+                host_key: None,
+            },
+        }
+        .encode()
+    }
+
+    /// `PubkeyPostQuantumOnly`: a classical key is refused before the
+    /// authenticator (which here accepts anything) is asked; a
+    /// post-quantum one goes through.
+    #[test]
+    fn pubkey_post_quantum_only_refuses_classical_keys() {
+        let sid = [9u8; 32];
+        let ed = crate::hostkey::Ed25519HostKey::from_seed([3; 32]);
+        let mut rng = purecrypto::rng::OsRng;
+        let pq = crate::hostkey::MlDsa87Es384HostKey::from_private(
+            *crate::hostkey::mldsa87es384::generate_private(&mut rng),
+        )
+        .unwrap();
+        let run = |pq_only: bool, key: &dyn crate::hostkey::HostKey| {
+            let mut sa = ServerAuth::new(sid.to_vec(), vec!["publickey"], Box::new(AcceptAll));
+            sa.set_pubkey_post_quantum_only(pq_only);
+            sa.on_packet(&service_req()).unwrap();
+            sa.on_packet(&signed_publickey_req(key, &sid)).unwrap()
+        };
+        assert!(matches!(run(false, &ed), ServerStep::Authenticated { .. }));
+        assert!(matches!(run(true, &ed), ServerStep::Send(_)));
+        assert!(matches!(run(true, &pq), ServerStep::Authenticated { .. }));
+        assert!(matches!(run(false, &pq), ServerStep::Authenticated { .. }));
     }
 
     /// OpenSSH 10.6's `max-pk-ok`: rejected public key queries are free

@@ -46,6 +46,7 @@ pub mod server;
 
 pub use algos::{
     AlgoCategory, default_list as default_algorithms, known_names as supported_algorithms,
+    post_quantum_only as post_quantum_algorithms,
 };
 pub use client::{
     AddressFamily, CanonicalizeHostname, ClientOptions, ControlMaster, ControlPersist,

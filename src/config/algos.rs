@@ -166,6 +166,7 @@ pub fn known_names(cat: AlgoCategory) -> Vec<&'static str> {
         AlgoCategory::CaSignature => {
             let mut names = CA_SIGNATURE_DEFAULTS.to_vec();
             names.push("ssh-mldsa44-ed25519");
+            names.push("ssh-mldsa87-es384");
             names
         }
     }
@@ -265,6 +266,21 @@ pub fn default_list(cat: AlgoCategory) -> Vec<&'static str> {
         }
         AlgoCategory::CaSignature => CA_SIGNATURE_DEFAULTS.to_vec(),
     }
+}
+
+/// `list` (or, for `None`, the default list of `cat`) narrowed to the
+/// post-quantum signature algorithms
+/// ([`crate::hostkey::is_post_quantum_algorithm`]), keeping its order:
+/// what `PubkeyPostQuantumOnly yes` leaves of `PubkeyAcceptedAlgorithms` /
+/// `CASignatureAlgorithms`. May be empty — then nothing is accepted.
+pub fn post_quantum_only(cat: AlgoCategory, list: Option<&[String]>) -> Vec<String> {
+    let all: Vec<String> = match list {
+        Some(l) => l.to_vec(),
+        None => default_list(cat).iter().map(|s| s.to_string()).collect(),
+    };
+    all.into_iter()
+        .filter(|n| crate::hostkey::is_post_quantum_algorithm(n))
+        .collect()
 }
 
 /// Split the raw whitespace-tokenised args back into a single comma-separated
@@ -638,6 +654,30 @@ mod tests {
         let mut want = default_list(AlgoCategory::PubkeyAccepted);
         want.push("ssh-rsa");
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn post_quantum_only_narrows_key_lists() {
+        let pk = post_quantum_only(AlgoCategory::PubkeyAccepted, None);
+        assert_eq!(
+            pk,
+            [
+                "ssh-mldsa44-ed25519-cert",
+                "ssh-mldsa44-ed25519",
+                "ssh-mldsa87-es384"
+            ]
+        );
+        let listed: Vec<String> = ["ssh-ed25519", "ssh-mldsa87-es384"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            post_quantum_only(AlgoCategory::PubkeyAccepted, Some(&listed)),
+            ["ssh-mldsa87-es384"]
+        );
+        // Nothing post-quantum listed: nothing accepted.
+        let classical = alloc::vec!["ssh-ed25519".to_string()];
+        assert!(post_quantum_only(AlgoCategory::PubkeyAccepted, Some(&classical)).is_empty());
     }
 
     #[test]

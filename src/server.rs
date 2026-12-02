@@ -1409,6 +1409,13 @@ pub struct Config {
     /// there, as OpenSSH's sshd does. Acceptance itself is the
     /// [`Authenticator`]'s.
     pub pubkey_accepted_algorithms: Option<Vec<String>>,
+    /// `PubkeyPostQuantumOnly`: accept publickey authentication only with
+    /// post-quantum keys (`ssh-mldsa87-es384`, `ssh-mldsa44-ed25519` and its
+    /// certificate), and user certificates only with a post-quantum CA
+    /// signature. Enforced by the server itself, before the
+    /// [`Authenticator`] is asked, and reflected in `server-sig-algs`.
+    /// Default `false`.
+    pub pubkey_post_quantum_only: bool,
     /// Parsed `sshd_config` policy (global options + `Match` blocks). When
     /// set, it is resolved per-connection — twice — to gate capabilities:
     /// once pre-auth with an address-only context (auth method set),
@@ -1859,6 +1866,7 @@ impl Config {
             kex_algorithms: None,
             host_key_algorithms: None,
             pubkey_accepted_algorithms: None,
+            pubkey_post_quantum_only: false,
             policy: None,
             group_resolver: None,
             compression: None,
@@ -2776,6 +2784,7 @@ fn do_server_auth(
     // CASignatureAlgorithms. `now` is read from the wall clock at the std edge.
     server_auth.set_now(unix_now());
     server_auth.set_ca_signature_algorithms(cfg.ca_signature_algorithms.clone());
+    server_auth.set_pubkey_post_quantum_only(cfg.pubkey_post_quantum_only);
     server_auth.set_pubkey_auth_options(cfg.pubkey_auth_options.0, cfg.pubkey_auth_options.1);
     server_auth.set_max_pk_ok(cfg.max_pk_ok);
     // The host key the key exchange presented, which a hostbound publickey
@@ -5590,6 +5599,7 @@ pub(crate) fn server_ext_info(cfg: &Config) -> ExtInfo {
         "ecdsa-sha2-nistp521-cert-v01@openssh.com",
         "rsa-sha2-512-cert-v01@openssh.com",
         "rsa-sha2-256-cert-v01@openssh.com",
+        "ssh-mldsa44-ed25519-cert",
     ];
     const PLAIN: &[&str] = &[
         "ssh-ed25519",
@@ -5602,11 +5612,13 @@ pub(crate) fn server_ext_info(cfg: &Config) -> ExtInfo {
         "rsa-sha2-256",
         "ssh-mldsa44-ed25519",
         "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+        "ssh-mldsa87-es384",
     ];
     let accepted = |n: &str| {
         cfg.pubkey_accepted_algorithms
             .as_ref()
             .is_none_or(|l| l.iter().any(|a| a == n))
+            && (!cfg.pubkey_post_quantum_only || crate::hostkey::is_post_quantum_algorithm(n))
     };
     let mut names: Vec<&str> = Vec::new();
     for n in CERTS.iter().chain(PLAIN) {
@@ -5614,7 +5626,7 @@ pub(crate) fn server_ext_info(cfg: &Config) -> ExtInfo {
             names.push(n);
         }
     }
-    if crate::hostkey::allow_rsa_sha1() {
+    if crate::hostkey::allow_rsa_sha1() && !cfg.pubkey_post_quantum_only {
         names.push("ssh-rsa");
     }
     let algs = names.join(",");

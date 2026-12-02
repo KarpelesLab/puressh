@@ -108,6 +108,7 @@ impl PublicKey {
             | PublicKey::EcdsaP521 { .. } => Some(3),
             PublicKey::Ed25519 { .. } => Some(4),
             PublicKey::MlDsa44Ed25519 { .. }
+            | PublicKey::MlDsa87Es384 { .. }
             | PublicKey::SkEcdsaP256 { .. }
             | PublicKey::SkEd25519 { .. } => None,
         }
@@ -123,6 +124,7 @@ impl PublicKey {
             PublicKey::EcdsaP521 { .. } => 521,
             PublicKey::Rsa { n, .. } => modulus_bit_len(n),
             PublicKey::MlDsa44Ed25519 { .. } => 256,
+            PublicKey::MlDsa87Es384 { .. } => 384,
             PublicKey::SkEcdsaP256 { .. } | PublicKey::SkEd25519 { .. } => 256,
         }
     }
@@ -148,6 +150,18 @@ impl PrivateKey {
         let public = crate::hostkey::mldsa44_ed25519_public(&seeds);
         PrivateKey::MlDsa44Ed25519 {
             seeds,
+            public,
+            comment,
+        }
+    }
+
+    /// Generate a new `ssh-mldsa87-es384` keypair.
+    pub fn generate_mldsa87_es384<R: CryptoRng + RngCore>(rng: &mut R, comment: String) -> Self {
+        let private = crate::hostkey::mldsa87es384::generate_private(rng);
+        let public = crate::hostkey::mldsa87es384::public_from_private(&private)
+            .expect("a generated P-384 scalar is in range");
+        PrivateKey::MlDsa87Es384 {
+            private: *private,
             public,
             comment,
         }
@@ -386,6 +400,16 @@ impl PrivateKey {
                 w.write_string(seeds);
                 w.write_string(comment.as_bytes());
             }
+            PrivateKey::MlDsa87Es384 {
+                private,
+                public,
+                comment,
+            } => {
+                w.write_string(b"ssh-mldsa87-es384");
+                w.write_string(public);
+                w.write_string(private);
+                w.write_string(comment.as_bytes());
+            }
             PrivateKey::EcdsaP256 { d, point, comment } => {
                 w.write_string(b"ecdsa-sha2-nistp256");
                 w.write_string(b"nistp256");
@@ -460,6 +484,12 @@ impl PrivateKey {
             }
             PrivateKey::MlDsa44Ed25519 { seeds, comment, .. } => {
                 w.write_string(seeds);
+                comment
+            }
+            PrivateKey::MlDsa87Es384 {
+                private, comment, ..
+            } => {
+                w.write_string(private);
                 comment
             }
             PrivateKey::EcdsaP256 { d, comment, .. }
@@ -566,6 +596,16 @@ fn encode_inner_block<R: CryptoRng + RngCore>(
             w.write_string(b"ssh-mldsa44-ed25519");
             w.write_string(public);
             w.write_string(seeds);
+            w.write_string(comment.as_bytes());
+        }
+        PrivateKey::MlDsa87Es384 {
+            private,
+            public,
+            comment,
+        } => {
+            w.write_string(b"ssh-mldsa87-es384");
+            w.write_string(public);
+            w.write_string(private);
             w.write_string(comment.as_bytes());
         }
         PrivateKey::EcdsaP256 { d, point, comment } => {

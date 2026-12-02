@@ -414,6 +414,12 @@ pub struct ServerOptions {
     /// `PubkeyAcceptedAlgorithms` (alias `PubkeyAcceptedKeyTypes`) — the
     /// signature algorithms accepted for publickey authentication.
     pub pubkey_accepted_algorithms: Option<Vec<String>>,
+    /// `PubkeyPostQuantumOnly` (puressh; default no): accept publickey
+    /// authentication only with post-quantum keys, and user certificates
+    /// only with a post-quantum CA signature. Set globally it binds every
+    /// connection (a `Match` block cannot loosen it); in a `Match` block it
+    /// tightens the matching ones.
+    pub pubkey_post_quantum_only: Option<bool>,
     /// `RequiredRSASize` — minimum RSA modulus size, in bits, for user keys.
     pub required_rsa_size: Option<u32>,
     /// `PerSourceMaxStartups` — cap on connections per source address.
@@ -955,6 +961,7 @@ fn merge_server_options(dst: &mut ServerOptions, src: &ServerOptions) {
     take_scalar!(permit_tunnel);
     take_scalar!(allow_stream_local_forwarding);
     take_scalar!(pubkey_accepted_algorithms);
+    take_scalar!(pubkey_post_quantum_only);
     take_scalar!(required_rsa_size);
     take_scalar!(per_source_max_startups);
     take_scalar!(knock_ports);
@@ -1806,6 +1813,9 @@ fn apply_keyword(opts: &mut ServerOptions, line: &ParsedLine) -> Result<(), Conf
                 line.line_no,
                 "PubkeyAcceptedAlgorithms",
             )?);
+        }
+        "pubkeypostquantumonly" => {
+            opts.pubkey_post_quantum_only = Some(parse_yes_no(line)?);
         }
         "requiredrsasize" => {
             let s = one_arg(line)?;
@@ -2958,6 +2968,23 @@ Banner /etc/ssh/banner
             matches!(err, ConfigError::BadValue { line: 1, .. }),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn pubkey_post_quantum_only_parses_globally_and_in_match() {
+        let cfg = SshServerConfig::parse(
+            "PubkeyPostQuantumOnly yes\nMatch User bob\n  PubkeyPostQuantumOnly no\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.global.pubkey_post_quantum_only, Some(true));
+        assert_eq!(
+            SshServerConfig::parse("Port 22\n")
+                .unwrap()
+                .global
+                .pubkey_post_quantum_only,
+            None
+        );
+        assert!(SshServerConfig::parse("PubkeyPostQuantumOnly maybe\n").is_err());
     }
 
     #[test]

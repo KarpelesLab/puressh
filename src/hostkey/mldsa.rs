@@ -47,14 +47,21 @@ pub const SIGNATURE_BYTES: usize = MLDSA_SIG + 64;
 const PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
 const LABEL: &[u8] = b"COMPSIG-MLDSA44-Ed25519-SHA512";
 
-/// The message both components sign (empty composite context).
-fn m_prime(msg: &[u8]) -> Vec<u8> {
-    let mut m = Vec::with_capacity(PREFIX.len() + LABEL.len() + 1 + 64);
+/// The message both components of a composite ML-DSA signature sign, for
+/// the composite `label`, an empty composite context and a SHA-512
+/// pre-hash: `Prefix || Label || u8(0) || SHA512(message)`.
+pub(super) fn composite_m_prime(label: &[u8], msg: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(PREFIX.len() + label.len() + 1 + 64);
     m.extend_from_slice(PREFIX);
-    m.extend_from_slice(LABEL);
+    m.extend_from_slice(label);
     m.push(0);
     m.extend_from_slice(Sha512::digest(msg).as_ref());
     m
+}
+
+/// The message both components sign (empty composite context).
+fn m_prime(msg: &[u8]) -> Vec<u8> {
+    composite_m_prime(LABEL, msg)
 }
 
 /// The composite public key for a private key (two seeds).

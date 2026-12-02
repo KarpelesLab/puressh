@@ -184,6 +184,7 @@ pub mod defaults {
         "rsa-sha2-512",
         "rsa-sha2-256",
         "ssh-mldsa44-ed25519",
+        "ssh-mldsa87-es384",
     ];
 
     /// Cipher algorithms (same list for both directions).

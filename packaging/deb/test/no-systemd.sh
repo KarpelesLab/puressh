@@ -21,11 +21,27 @@ install -m 600 -o tester -g tester /root/tester_key.pub /home/tester/.ssh/author
 echo "localhost $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >/root/known_hosts
 
 /usr/sbin/sshd -D -E /tmp/sshd.log &
+SSHD_PID=$!
 sleep 1
 run() {
 	ssh -F /dev/null -i /root/tester_key -o BatchMode=yes \
 		-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/known_hosts "$@"
 }
+# puressh offers post-quantum key exchanges only. A stock client without
+# one (focal's OpenSSH 8.2) is refused; check that, then let the server
+# take a classical exchange too (as an admin would, `KexAlgorithms
+# +curve25519-sha256`) for the rest of the test.
+if ! ssh -Q kex | grep -qE '^(mlkem|sntrup)'; then
+	if out=$(run tester@localhost true 2>&1) ||
+		! echo "$out" | grep -q 'no matching key exchange method'; then
+		echo "a client without post-quantum key exchange was not refused: $out"
+		cat /tmp/sshd.log; exit 1
+	fi
+	kill "$SSHD_PID"
+	sleep 1
+	/usr/sbin/sshd -D -E /tmp/sshd.log -o KexAlgorithms=+curve25519-sha256 &
+	sleep 1
+fi
 if ! out=$(run tester@localhost 'echo ok; id -un' 2>&1); then
 	echo "$out"; cat /tmp/sshd.log; exit 1
 fi

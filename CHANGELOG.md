@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/KarpelesLab/puressh/compare/v0.2.9...v0.3.0) - 2026-12-03
+
+### Added
+
+- *(auth)* ssh-mldsa87-es384 keys and PubkeyPostQuantumOnly
+- *(kex)* offer only post-quantum hybrid key exchanges by default
+- *(kex)* add mlkem1024nistp384-sha384 hybrid key exchange (RFC 10042)
+- *(sk)* say why the internal provider can't load, and what to install
+- *(sk)* internal security-key provider on Windows
+
+### Fixed
+
+- *(ssh-keyscan)* fall back to classical key exchange
+- *(ssh-agent)* hold signals across the daemonizing fork
+
+### Other
+
+- *(deb)* match the PQ exchanges puressh offers by exact name
+- *(deb)* expect focal's OpenSSH client to be refused by the PQ-only sshd
+- copy libfido2 beside the test executable cargo reports
+- *(krl)* return the key-id match directly (clippy needless_bool)
+- test the internal security-key provider against a real libfido2
+
 ## [0.2.9](https://github.com/KarpelesLab/puressh/compare/v0.2.8...v0.2.9) - 2026-11-10
 
 ### Added

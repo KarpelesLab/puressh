@@ -72,6 +72,20 @@ SSHD_PID=$!
 echo "[localhost]:2222 $(cut -d' ' -f1,2 "$TMP/hostkey.pub")" >"$TMP/known_hosts"
 set -- -F /dev/null -i "$TMP/userkey" -o BatchMode=yes -o StrictHostKeyChecking=yes \
 	-o UserKnownHostsFile="$TMP/known_hosts"
+# puressh's ssh offers post-quantum key exchanges only. An OpenSSH sshd
+# without one (focal's 8.2) refuses it; check that, then opt the client
+# into a classical exchange for the rest of the test. (By exact name:
+# focal lists sntrup4591761x25519-sha512@tinyssh.org, which puressh lacks.)
+if ! /usr/bin/ssh.openssh -Q kex | grep -qxE \
+	'mlkem768x25519-sha256|mlkem768nistp256-sha256|sntrup761x25519-sha512(@openssh.com)?'; then
+	sleep 2
+	if out=$(ssh "$@" -p 2222 tester@localhost true 2>&1) ||
+		! echo "$out" | grep -q 'no matching key exchange method'; then
+		echo "an sshd without post-quantum key exchange was not refused: $out"
+		exit 1
+	fi
+	set -- "$@" -o KexAlgorithms=+curve25519-sha256
+fi
 for _ in 1 2 3 4 5 6 7 8 9 10; do
 	out=$(ssh "$@" -p 2222 tester@localhost 'echo ok' 2>&1) && break
 	sleep 1

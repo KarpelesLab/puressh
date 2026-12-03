@@ -247,6 +247,18 @@ fn scan_one(
         }));
         let mut algorithms = AlgoOverrides::default();
         algorithms.host_key_algorithms = Some(algs.iter().map(|a| a.to_string()).collect());
+        // The post-quantum key exchanges first, then the classical ones:
+        // a scan reads the host key and hangs up, with no secret sent under
+        // the exchange to protect, and it must still reach servers without
+        // a post-quantum one (which is how to find them).
+        algorithms.kex_algorithms = Some(
+            puressh::hazmat::transport::kex::defaults::KEX
+                .iter()
+                .chain(puressh::hazmat::transport::kex::defaults::CLASSICAL_KEX)
+                .filter(|n| !puressh::hazmat::transport::kex::is_strict_kex_marker(n))
+                .map(|n| n.to_string())
+                .collect(),
+        );
         let mut cfg = Config::new(HostKeyPolicy::KnownHosts(policy)).with_algorithms(algorithms);
         cfg.timeout = Some(timeout);
         let Ok(stream) = TcpStream::connect_timeout(addr, timeout) else {

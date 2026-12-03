@@ -31,7 +31,10 @@ run() {
 # one (focal's OpenSSH 8.2) is refused; check that, then let the server
 # take a classical exchange too (as an admin would, `KexAlgorithms
 # +curve25519-sha256`) for the rest of the test.
-if ! ssh -Q kex | grep -qE '^(mlkem|sntrup)'; then
+# (Matched by name: focal lists an older NTRU Prime exchange,
+# sntrup4591761x25519-sha512@tinyssh.org, that puressh does not offer.)
+if ! ssh -Q kex | grep -qxE \
+	'mlkem768x25519-sha256|mlkem768nistp256-sha256|sntrup761x25519-sha512(@openssh.com)?'; then
 	if out=$(run tester@localhost true 2>&1) ||
 		! echo "$out" | grep -q 'no matching key exchange method'; then
 		echo "a client without post-quantum key exchange was not refused: $out"

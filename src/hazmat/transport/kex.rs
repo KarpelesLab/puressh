@@ -174,17 +174,17 @@ pub mod defaults {
 
     /// Server host-key algorithms in preference order.
     pub const HOST_KEY: &[&str] = &[
+        "ssh-mldsa87-p384",
+        "ssh-mldsa44-ed25519",
+        "ecdsa-sha2-nistp384",
         "ssh-ed25519",
         "ecdsa-sha2-nistp256",
-        "ecdsa-sha2-nistp384",
         "ecdsa-sha2-nistp521",
         "sk-ssh-ed25519@openssh.com",
         "sk-ecdsa-sha2-nistp256@openssh.com",
         "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
         "rsa-sha2-512",
         "rsa-sha2-256",
-        "ssh-mldsa44-ed25519",
-        "ssh-mldsa87-es384",
     ];
 
     /// Cipher algorithms (same list for both directions).

@@ -829,7 +829,7 @@ fn pem_with_swapped_public(sk: &PrivateKey, evil_pub: &PublicKey) -> String {
         PrivateKey::EcdsaP256 { point, .. }
         | PrivateKey::EcdsaP384 { point, .. }
         | PrivateKey::EcdsaP521 { point, .. } => point.clone(),
-        PrivateKey::MlDsa44Ed25519 { public, .. } | PrivateKey::MlDsa87Es384 { public, .. } => {
+        PrivateKey::MlDsa44Ed25519 { public, .. } | PrivateKey::MlDsa87P384 { public, .. } => {
             public.clone()
         }
         PrivateKey::Rsa { .. } => panic!("RSA handled separately"),
@@ -840,7 +840,7 @@ fn pem_with_swapped_public(sk: &PrivateKey, evil_pub: &PublicKey) -> String {
         PublicKey::EcdsaP256 { point, .. }
         | PublicKey::EcdsaP384 { point, .. }
         | PublicKey::EcdsaP521 { point, .. } => point.clone(),
-        PublicKey::MlDsa44Ed25519 { raw, .. } | PublicKey::MlDsa87Es384 { raw, .. } => raw.clone(),
+        PublicKey::MlDsa44Ed25519 { raw, .. } | PublicKey::MlDsa87P384 { raw, .. } => raw.clone(),
         PublicKey::Rsa { .. } => panic!("RSA handled separately"),
         _ => panic!("not a software key"),
     };
@@ -909,8 +909,8 @@ fn parse_rejects_public_key_not_derived_from_secret() {
     // The untouched keys still parse.
     PrivateKey::parse_openssh_pem(&sk.to_openssh_pem(None).unwrap(), None).unwrap();
     // And the ML-DSA-87 + P-384 composite.
-    let sk = PrivateKey::generate_mldsa87_es384(&mut rng, "victim".to_string());
-    let other = PrivateKey::generate_mldsa87_es384(&mut rng, "other".to_string()).public_key();
+    let sk = PrivateKey::generate_mldsa87_p384(&mut rng, "victim".to_string());
+    let other = PrivateKey::generate_mldsa87_p384(&mut rng, "other".to_string()).public_key();
     let pem = pem_with_swapped_public(&sk, &other);
     let err = PrivateKey::parse_openssh_pem(&pem, None).unwrap_err();
     assert!(
@@ -937,25 +937,25 @@ fn mldsa44_ed25519_key_roundtrip_and_signatures() {
 }
 
 #[test]
-fn mldsa87_es384_key_roundtrip_and_signatures() {
+fn mldsa87_p384_key_roundtrip_and_signatures() {
     let mut rng = purecrypto::rng::OsRng;
-    let sk = PrivateKey::generate_mldsa87_es384(&mut rng, "cnsa".to_string());
+    let sk = PrivateKey::generate_mldsa87_p384(&mut rng, "cnsa".to_string());
     for pass in [None, Some(&b"secret"[..])] {
         let pem = sk.to_openssh_pem(pass).unwrap();
         let back = PrivateKey::parse_openssh_pem(&pem, pass).unwrap();
         assert_eq!(back.public_key(), sk.public_key());
     }
     let line = sk.public_key().to_authorized_keys_line();
-    assert!(line.starts_with("ssh-mldsa87-es384 "));
+    assert!(line.starts_with("ssh-mldsa87-p384 "));
     let pk = PublicKey::parse_authorized_keys_line(&line).unwrap();
     assert_eq!(pk.comment(), "cnsa");
-    assert_eq!(pk.bit_length(), 384);
-    assert_eq!(pk.type_label(), "MLDSA87-ES384");
+    assert_eq!(pk.bit_length(), 640);
+    assert_eq!(pk.type_label(), "MLDSA87-P384");
     let signer = sk.into_host_key().unwrap();
     let sig = signer.sign(b"data").unwrap();
-    crate::hostkey::verify_signature("ssh-mldsa87-es384", &pk.wire_blob(), b"data", &sig).unwrap();
+    crate::hostkey::verify_signature("ssh-mldsa87-p384", &pk.wire_blob(), b"data", &sig).unwrap();
     assert!(
-        crate::hostkey::verify_signature("ssh-mldsa87-es384", &pk.wire_blob(), b"datA", &sig)
+        crate::hostkey::verify_signature("ssh-mldsa87-p384", &pk.wire_blob(), b"datA", &sig)
             .is_err()
     );
 }

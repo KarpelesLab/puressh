@@ -129,7 +129,7 @@ const ALLOWED_CA_SIGALGS: &[&str] = &[
     "rsa-sha2-512",
     "rsa-sha2-256",
     "ssh-mldsa44-ed25519",
-    "ssh-mldsa87-es384",
+    "ssh-mldsa87-p384",
 ];
 
 /// What one agent connection has been bound to: the sessions `ssh`

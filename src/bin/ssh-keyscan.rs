@@ -6,7 +6,7 @@
 //! ```
 //!
 //! Like OpenSSH's: for every host and every requested key type
-//! (`rsa,ecdsa,ed25519,mldsa44-ed25519,mldsa87-es384` by default) it opens a connection
+//! (`rsa,ecdsa,ed25519,mldsa44-ed25519,mldsa87-p384` by default) it opens a connection
 //! offering only that type's host-key algorithms, completes the key exchange
 //! to learn the key, and prints `host keytype base64` on stdout
 //! (`[host]:port` for a non-default port; `-H` hashes the host names), each
@@ -73,7 +73,8 @@ fn algorithms_for(ty: &str, cert: bool) -> &'static [&'static str] {
         ("ed25519-sk", true) => &["sk-ssh-ed25519-cert-v01@openssh.com"],
         ("mldsa44-ed25519", false) => &["ssh-mldsa44-ed25519"],
         ("mldsa44-ed25519", true) => &["ssh-mldsa44-ed25519-cert"],
-        ("mldsa87-es384", false) => &["ssh-mldsa87-es384"],
+        ("mldsa87-p384", false) => &["ssh-mldsa87-p384"],
+        ("mldsa87-p384", true) => &["ssh-mldsa87-p384-cert"],
         _ => &[],
     }
 }
@@ -97,7 +98,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "ecdsa-sk",
             "ed25519-sk",
             "mldsa44-ed25519",
-            "mldsa87-es384",
+            "mldsa87-p384",
         ],
         hosts: Vec::new(),
     };
@@ -153,7 +154,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
                                 | "ecdsa" => "ecdsa",
                                 "ssh-ed25519" | "ed25519" => "ed25519",
                                 "ssh-mldsa44-ed25519" | "mldsa44-ed25519" => "mldsa44-ed25519",
-                                "ssh-mldsa87-es384" | "mldsa87-es384" => "mldsa87-es384",
+                                "ssh-mldsa87-p384" | "mldsa87-p384" => "mldsa87-p384",
                                 "sk-ecdsa-sha2-nistp256@openssh.com" | "ecdsa-sk" => "ecdsa-sk",
                                 "sk-ssh-ed25519@openssh.com" | "ed25519-sk" => "ed25519-sk",
                                 // Not supported by this build: skipped like

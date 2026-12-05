@@ -367,8 +367,8 @@ pub enum PublicKey {
         /// Trailing comment.
         comment: String,
     },
-    /// `ssh-mldsa87-es384` — ML-DSA-87 + ECDSA P-384 composite.
-    MlDsa87Es384 {
+    /// `ssh-mldsa87-p384` — ML-DSA-87 + ECDSA P-384 composite.
+    MlDsa87P384 {
         /// ML-DSA-87 public key (2592 bytes) || P-384 SEC1 point.
         raw: Vec<u8>,
         /// Trailing comment.
@@ -465,8 +465,8 @@ pub enum PrivateKey {
         /// Trailing comment.
         comment: String,
     },
-    /// `ssh-mldsa87-es384`.
-    MlDsa87Es384 {
+    /// `ssh-mldsa87-p384`.
+    MlDsa87P384 {
         /// ML-DSA-87 seed (32 bytes) || P-384 scalar (48 bytes).
         private: [u8; 80],
         /// The composite public key.
@@ -576,7 +576,7 @@ const MLDSA44_ED25519: &str = "ssh-mldsa44-ed25519";
 /// Its experimental name before IANA assigned one (puressh before 0.3 and
 /// OpenSSH before 10.6 wrote it): still read in key files, never written.
 const MLDSA44_ED25519_OLD: &str = "ssh-mldsa44-ed25519@openssh.com";
-const MLDSA87_ES384: &str = "ssh-mldsa87-es384";
+const MLDSA87_P384: &str = "ssh-mldsa87-p384";
 const SK_ECDSA: &str = crate::hostkey::sk::SK_ECDSA;
 const SK_ED25519: &str = crate::hostkey::sk::SK_ED25519;
 
@@ -602,7 +602,7 @@ fn is_known_algorithm_name(s: &str) -> bool {
             | "rsa-sha2-512"
             | MLDSA44_ED25519
             | MLDSA44_ED25519_OLD
-            | MLDSA87_ES384
+            | MLDSA87_P384
             | SK_ECDSA
             | SK_ED25519
     )
@@ -618,7 +618,7 @@ impl PublicKey {
             PublicKey::EcdsaP521 { .. } => ECDSA_P521,
             PublicKey::Rsa { .. } => RSA,
             PublicKey::MlDsa44Ed25519 { .. } => MLDSA44_ED25519,
-            PublicKey::MlDsa87Es384 { .. } => MLDSA87_ES384,
+            PublicKey::MlDsa87P384 { .. } => MLDSA87_P384,
             PublicKey::SkEcdsaP256 { .. } => SK_ECDSA,
             PublicKey::SkEd25519 { .. } => SK_ED25519,
         }
@@ -633,7 +633,7 @@ impl PublicKey {
             | PublicKey::EcdsaP521 { comment: c, .. }
             | PublicKey::Rsa { comment: c, .. }
             | PublicKey::MlDsa44Ed25519 { comment: c, .. }
-            | PublicKey::MlDsa87Es384 { comment: c, .. }
+            | PublicKey::MlDsa87P384 { comment: c, .. }
             | PublicKey::SkEcdsaP256 { comment: c, .. }
             | PublicKey::SkEd25519 { comment: c, .. } => *c = comment.into(),
         }
@@ -648,7 +648,7 @@ impl PublicKey {
             | PublicKey::EcdsaP521 { comment, .. }
             | PublicKey::Rsa { comment, .. }
             | PublicKey::MlDsa44Ed25519 { comment, .. }
-            | PublicKey::MlDsa87Es384 { comment, .. }
+            | PublicKey::MlDsa87P384 { comment, .. }
             | PublicKey::SkEcdsaP256 { comment, .. }
             | PublicKey::SkEd25519 { comment, .. } => comment,
         }
@@ -668,8 +668,8 @@ impl PublicKey {
                 w.write_string(MLDSA44_ED25519.as_bytes());
                 w.write_string(raw);
             }
-            PublicKey::MlDsa87Es384 { raw, .. } => {
-                w.write_string(MLDSA87_ES384.as_bytes());
+            PublicKey::MlDsa87P384 { raw, .. } => {
+                w.write_string(MLDSA87_P384.as_bytes());
                 w.write_string(raw);
             }
             PublicKey::EcdsaP256 { point, .. } => {
@@ -763,7 +763,7 @@ impl PublicKey {
             | PublicKey::EcdsaP521 { comment: c, .. }
             | PublicKey::Rsa { comment: c, .. }
             | PublicKey::MlDsa44Ed25519 { comment: c, .. }
-            | PublicKey::MlDsa87Es384 { comment: c, .. }
+            | PublicKey::MlDsa87P384 { comment: c, .. }
             | PublicKey::SkEcdsaP256 { comment: c, .. }
             | PublicKey::SkEd25519 { comment: c, .. } => *c = comment,
         }
@@ -871,10 +871,10 @@ impl PublicKey {
                     comment: String::new(),
                 }
             }
-            b if b == MLDSA87_ES384.as_bytes() => {
+            b if b == MLDSA87_P384.as_bytes() => {
                 let raw = r.read_string()?;
-                crate::hostkey::MlDsa87Es384HostKey::from_public(raw)?;
-                PublicKey::MlDsa87Es384 {
+                crate::hostkey::MlDsa87P384HostKey::from_public(raw)?;
+                PublicKey::MlDsa87P384 {
                     raw: raw.to_vec(),
                     comment: String::new(),
                 }
@@ -991,7 +991,7 @@ impl PrivateKey {
             PrivateKey::EcdsaP521 { .. } => ECDSA_P521,
             PrivateKey::Rsa { .. } => RSA,
             PrivateKey::MlDsa44Ed25519 { .. } => MLDSA44_ED25519,
-            PrivateKey::MlDsa87Es384 { .. } => MLDSA87_ES384,
+            PrivateKey::MlDsa87P384 { .. } => MLDSA87_P384,
             PrivateKey::SkEcdsaP256 { .. } => SK_ECDSA,
             PrivateKey::SkEd25519 { .. } => SK_ED25519,
         }
@@ -1030,7 +1030,7 @@ impl PrivateKey {
             | PrivateKey::EcdsaP521 { comment: c, .. }
             | PrivateKey::Rsa { comment: c, .. }
             | PrivateKey::MlDsa44Ed25519 { comment: c, .. }
-            | PrivateKey::MlDsa87Es384 { comment: c, .. }
+            | PrivateKey::MlDsa87P384 { comment: c, .. }
             | PrivateKey::SkEcdsaP256 { comment: c, .. }
             | PrivateKey::SkEd25519 { comment: c, .. } => *c = comment.into(),
         }
@@ -1045,7 +1045,7 @@ impl PrivateKey {
             | PrivateKey::EcdsaP521 { comment, .. }
             | PrivateKey::Rsa { comment, .. }
             | PrivateKey::MlDsa44Ed25519 { comment, .. }
-            | PrivateKey::MlDsa87Es384 { comment, .. }
+            | PrivateKey::MlDsa87P384 { comment, .. }
             | PrivateKey::SkEcdsaP256 { comment, .. }
             | PrivateKey::SkEd25519 { comment, .. } => comment,
         }
@@ -1095,8 +1095,8 @@ impl PrivateKey {
             PrivateKey::MlDsa44Ed25519 { seeds, .. } => Ok(alloc::boxed::Box::new(
                 crate::hostkey::MlDsa44Ed25519HostKey::from_seeds(*seeds),
             )),
-            PrivateKey::MlDsa87Es384 { private, .. } => Ok(alloc::boxed::Box::new(
-                crate::hostkey::MlDsa87Es384HostKey::from_private(*private)?,
+            PrivateKey::MlDsa87P384 { private, .. } => Ok(alloc::boxed::Box::new(
+                crate::hostkey::MlDsa87P384HostKey::from_private(*private)?,
             )),
             // Only the authenticator holds the secret: signing goes through
             // a security-key provider.
@@ -1124,7 +1124,7 @@ impl PrivateKey {
                 iqmp.zeroize();
             }
             PrivateKey::MlDsa44Ed25519 { seeds, .. } => seeds.zeroize(),
-            PrivateKey::MlDsa87Es384 { private, .. } => private.zeroize(),
+            PrivateKey::MlDsa87P384 { private, .. } => private.zeroize(),
             // Not a secret by itself, but OpenSSH treats it as one.
             PrivateKey::SkEcdsaP256 { sk, .. } | PrivateKey::SkEd25519 { sk, .. } => {
                 sk.key_handle.zeroize()
@@ -1165,12 +1165,12 @@ impl PrivateKey {
                     ));
                 }
             }
-            PrivateKey::MlDsa87Es384 {
+            PrivateKey::MlDsa87P384 {
                 private, public, ..
             } => {
-                if crate::hostkey::mldsa87es384::public_from_private(private)? != *public {
+                if crate::hostkey::mldsa87p384::public_from_private(private)? != *public {
                     return Err(Error::Format(
-                        "mldsa87-es384: public key does not match private key",
+                        "mldsa87-p384: public key does not match private key",
                     ));
                 }
             }
@@ -1216,9 +1216,9 @@ impl PrivateKey {
                 raw: public.clone(),
                 comment: comment.clone(),
             },
-            PrivateKey::MlDsa87Es384 {
+            PrivateKey::MlDsa87P384 {
                 public, comment, ..
-            } => PublicKey::MlDsa87Es384 {
+            } => PublicKey::MlDsa87P384 {
                 raw: public.clone(),
                 comment: comment.clone(),
             },
@@ -1450,7 +1450,7 @@ fn attach_comment(mut pk: PrivateKey, comment: String) -> PrivateKey {
         | PrivateKey::EcdsaP521 { comment: c, .. }
         | PrivateKey::Rsa { comment: c, .. }
         | PrivateKey::MlDsa44Ed25519 { comment: c, .. }
-        | PrivateKey::MlDsa87Es384 { comment: c, .. }
+        | PrivateKey::MlDsa87P384 { comment: c, .. }
         | PrivateKey::SkEcdsaP256 { comment: c, .. }
         | PrivateKey::SkEd25519 { comment: c, .. } => *c = comment,
     }
@@ -1461,9 +1461,7 @@ fn public_parts_match(a: &PublicKey, b: &PublicKey) -> bool {
     match (a, b) {
         (PublicKey::Ed25519 { raw: x, .. }, PublicKey::Ed25519 { raw: y, .. }) => x == y,
         (PublicKey::MlDsa44Ed25519 { raw: x, .. }, PublicKey::MlDsa44Ed25519 { raw: y, .. })
-        | (PublicKey::MlDsa87Es384 { raw: x, .. }, PublicKey::MlDsa87Es384 { raw: y, .. }) => {
-            x == y
-        }
+        | (PublicKey::MlDsa87P384 { raw: x, .. }, PublicKey::MlDsa87P384 { raw: y, .. }) => x == y,
         (PublicKey::EcdsaP256 { point: x, .. }, PublicKey::EcdsaP256 { point: y, .. })
         | (PublicKey::EcdsaP384 { point: x, .. }, PublicKey::EcdsaP384 { point: y, .. })
         | (PublicKey::EcdsaP521 { point: x, .. }, PublicKey::EcdsaP521 { point: y, .. }) => x == y,
@@ -1562,12 +1560,9 @@ impl PrivateKey {
                     comment: String::new(),
                 }
             }
-            PublicKey::MlDsa87Es384 { raw, .. } => {
-                let sk = r.read_string()?;
-                let private: [u8; 80] = sk
-                    .try_into()
-                    .map_err(|_| Error::Format("mldsa87-es384: secret length"))?;
-                PrivateKey::MlDsa87Es384 {
+            PublicKey::MlDsa87P384 { raw, .. } => {
+                let private = crate::hostkey::mldsa87p384::decode_private(r.read_string()?)?;
+                PrivateKey::MlDsa87P384 {
                     private,
                     public: raw,
                     comment: String::new(),
@@ -1672,14 +1667,11 @@ fn parse_private_fields(r: &mut Reader<'_>) -> Result<PrivateKey> {
                 comment: String::new(),
             })
         }
-        b if b == MLDSA87_ES384.as_bytes() => {
+        b if b == MLDSA87_P384.as_bytes() => {
             let public = r.read_string()?;
-            crate::hostkey::MlDsa87Es384HostKey::from_public(public)?;
-            let private: [u8; 80] = r
-                .read_string()?
-                .try_into()
-                .map_err(|_| Error::Format("mldsa87-es384: secret length"))?;
-            Ok(PrivateKey::MlDsa87Es384 {
+            crate::hostkey::MlDsa87P384HostKey::from_public(public)?;
+            let private = crate::hostkey::mldsa87p384::decode_private(r.read_string()?)?;
+            Ok(PrivateKey::MlDsa87P384 {
                 private,
                 public: public.to_vec(),
                 comment: String::new(),

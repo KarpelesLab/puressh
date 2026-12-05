@@ -108,14 +108,16 @@ impl PublicKey {
             | PublicKey::EcdsaP521 { .. } => Some(3),
             PublicKey::Ed25519 { .. } => Some(4),
             PublicKey::MlDsa44Ed25519 { .. }
-            | PublicKey::MlDsa87Es384 { .. }
+            | PublicKey::MlDsa87P384 { .. }
             | PublicKey::SkEcdsaP256 { .. }
             | PublicKey::SkEd25519 { .. } => None,
         }
     }
 
     /// Approximate "bit length" reported by `ssh-keygen -l`: the modulus bit
-    /// length for RSA, the curve bit length for ECDSA, 256 for Ed25519.
+    /// length for RSA, the curve bit length for ECDSA, 256 for Ed25519. For
+    /// the ML-DSA composites, OpenSSH's figure: the private key's size in
+    /// bits (seeds and scalar), 512 and 640.
     pub fn bit_length(&self) -> u32 {
         match self {
             PublicKey::Ed25519 { .. } => 256,
@@ -123,8 +125,8 @@ impl PublicKey {
             PublicKey::EcdsaP384 { .. } => 384,
             PublicKey::EcdsaP521 { .. } => 521,
             PublicKey::Rsa { n, .. } => modulus_bit_len(n),
-            PublicKey::MlDsa44Ed25519 { .. } => 256,
-            PublicKey::MlDsa87Es384 { .. } => 384,
+            PublicKey::MlDsa44Ed25519 { .. } => 512,
+            PublicKey::MlDsa87P384 { .. } => 640,
             PublicKey::SkEcdsaP256 { .. } | PublicKey::SkEd25519 { .. } => 256,
         }
     }
@@ -155,12 +157,12 @@ impl PrivateKey {
         }
     }
 
-    /// Generate a new `ssh-mldsa87-es384` keypair.
-    pub fn generate_mldsa87_es384<R: CryptoRng + RngCore>(rng: &mut R, comment: String) -> Self {
-        let private = crate::hostkey::mldsa87es384::generate_private(rng);
-        let public = crate::hostkey::mldsa87es384::public_from_private(&private)
+    /// Generate a new `ssh-mldsa87-p384` keypair.
+    pub fn generate_mldsa87_p384<R: CryptoRng + RngCore>(rng: &mut R, comment: String) -> Self {
+        let private = crate::hostkey::mldsa87p384::generate_private(rng);
+        let public = crate::hostkey::mldsa87p384::public_from_private(&private)
             .expect("a generated P-384 scalar is in range");
-        PrivateKey::MlDsa87Es384 {
+        PrivateKey::MlDsa87P384 {
             private: *private,
             public,
             comment,
@@ -400,14 +402,14 @@ impl PrivateKey {
                 w.write_string(seeds);
                 w.write_string(comment.as_bytes());
             }
-            PrivateKey::MlDsa87Es384 {
+            PrivateKey::MlDsa87P384 {
                 private,
                 public,
                 comment,
             } => {
-                w.write_string(b"ssh-mldsa87-es384");
+                w.write_string(b"ssh-mldsa87-p384");
                 w.write_string(public);
-                w.write_string(private);
+                w.write_string(&crate::hostkey::mldsa87p384::encode_private(private));
                 w.write_string(comment.as_bytes());
             }
             PrivateKey::EcdsaP256 { d, point, comment } => {
@@ -486,10 +488,10 @@ impl PrivateKey {
                 w.write_string(seeds);
                 comment
             }
-            PrivateKey::MlDsa87Es384 {
+            PrivateKey::MlDsa87P384 {
                 private, comment, ..
             } => {
-                w.write_string(private);
+                w.write_string(&crate::hostkey::mldsa87p384::encode_private(private));
                 comment
             }
             PrivateKey::EcdsaP256 { d, comment, .. }
@@ -598,14 +600,14 @@ fn encode_inner_block<R: CryptoRng + RngCore>(
             w.write_string(seeds);
             w.write_string(comment.as_bytes());
         }
-        PrivateKey::MlDsa87Es384 {
+        PrivateKey::MlDsa87P384 {
             private,
             public,
             comment,
         } => {
-            w.write_string(b"ssh-mldsa87-es384");
+            w.write_string(b"ssh-mldsa87-p384");
             w.write_string(public);
-            w.write_string(private);
+            w.write_string(&crate::hostkey::mldsa87p384::encode_private(private));
             w.write_string(comment.as_bytes());
         }
         PrivateKey::EcdsaP256 { d, point, comment } => {

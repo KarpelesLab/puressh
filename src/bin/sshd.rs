@@ -1061,7 +1061,7 @@ mod imp {
         "/etc/ssh/ssh_host_ecdsa_key",
         "/etc/ssh/ssh_host_ed25519_key",
         "/etc/ssh/ssh_host_mldsa44_ed25519_key",
-        "/etc/ssh/ssh_host_mldsa87_es384_key",
+        "/etc/ssh/ssh_host_mldsa87_p384_key",
     ];
 
     /// The effective configuration: `-o` options first (so they win, since
@@ -4826,7 +4826,7 @@ mod imp {
                 k if k.starts_with("sk-ssh-ed25519") => "ED25519-SK",
                 k if k.starts_with("sk-ecdsa") => "ECDSA-SK",
                 k if k.starts_with("ssh-mldsa44-ed25519") => "MLDSA44-ED25519",
-                k if k.starts_with("ssh-mldsa87-es384") => "MLDSA87-ES384",
+                k if k.starts_with("ssh-mldsa87-p384") => "MLDSA87-P384",
                 _ => "UNKNOWN",
             }
         }

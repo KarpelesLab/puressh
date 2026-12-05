@@ -2018,7 +2018,7 @@ pub fn default_identity_paths() -> Vec<PathBuf> {
         "id_ecdsa",
         "id_ed25519",
         "id_mldsa44_ed25519",
-        "id_mldsa87_es384",
+        "id_mldsa87_p384",
     ]
     .iter()
     .map(|name| dot_ssh.join(name))

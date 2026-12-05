@@ -2630,7 +2630,7 @@ const DEFAULT_IDENTITY_NAMES: [&str; 7] = [
     "id_ed25519",
     "id_ed25519_sk",
     "id_mldsa44_ed25519",
-    "id_mldsa87_es384",
+    "id_mldsa87_p384",
 ];
 
 /// `ssh -Z`: the public keys authentication would try, in OpenSSH's order
@@ -2747,6 +2747,7 @@ const KEY_TYPES: &[(&str, &str)] = &[
         "sk-ssh-ed25519-cert-v01@openssh.com",
     ),
     ("ssh-mldsa44-ed25519", "ssh-mldsa44-ed25519-cert"),
+    ("ssh-mldsa87-p384", "ssh-mldsa87-p384-cert"),
     (
         "ecdsa-sha2-nistp256",
         "ecdsa-sha2-nistp256-cert-v01@openssh.com",
@@ -2764,7 +2765,6 @@ const KEY_TYPES: &[(&str, &str)] = &[
         "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
     ),
     ("ssh-rsa", "ssh-rsa-cert-v01@openssh.com"),
-    ("ssh-mldsa87-es384", ""),
 ];
 
 /// The signature algorithms, with their certificate names (`-Q key-sig`):
@@ -2777,6 +2777,7 @@ const SIG_TYPES: &[(&str, &str)] = &[
         "sk-ssh-ed25519-cert-v01@openssh.com",
     ),
     ("ssh-mldsa44-ed25519", "ssh-mldsa44-ed25519-cert"),
+    ("ssh-mldsa87-p384", "ssh-mldsa87-p384-cert"),
     (
         "ecdsa-sha2-nistp256",
         "ecdsa-sha2-nistp256-cert-v01@openssh.com",
@@ -2800,7 +2801,6 @@ const SIG_TYPES: &[(&str, &str)] = &[
     ("ssh-rsa", "ssh-rsa-cert-v01@openssh.com"),
     ("rsa-sha2-256", "rsa-sha2-256-cert-v01@openssh.com"),
     ("rsa-sha2-512", "rsa-sha2-512-cert-v01@openssh.com"),
-    ("ssh-mldsa87-es384", ""),
 ];
 
 fn run_query(kind: &str) -> Result<i32, String> {

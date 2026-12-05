@@ -79,6 +79,9 @@ impl CertType {
 /// earlier OpenSSH had it as an experimental `@openssh.com` name).
 const MLDSA: &str = "ssh-mldsa44-ed25519";
 const MLDSA_CERT: &str = "ssh-mldsa44-ed25519-cert";
+/// The ML-DSA-87 + ECDSA P-384 composite (OpenSSH, 2026-12).
+const MLDSA87: &str = "ssh-mldsa87-p384";
+const MLDSA87_CERT: &str = "ssh-mldsa87-p384-cert";
 
 /// Security-key certificates (the WebAuthn name is a signature name for an
 /// `sk-ecdsa` certificate, never a blob type).
@@ -97,22 +100,23 @@ use crate::hostkey::sk::{SK_ECDSA, SK_ED25519, WEBAUTHN_SK_ECDSA};
 ///
 /// Order matches descending host-key preference.
 pub const CERT_KEY_NAMES: &[&str] = &[
+    MLDSA87_CERT,
+    MLDSA_CERT,
+    "ecdsa-sha2-nistp384-cert-v01@openssh.com",
     "ssh-ed25519-cert-v01@openssh.com",
     "ecdsa-sha2-nistp256-cert-v01@openssh.com",
-    "ecdsa-sha2-nistp384-cert-v01@openssh.com",
     "ecdsa-sha2-nistp521-cert-v01@openssh.com",
     SK_ED25519_CERT,
     SK_ECDSA_CERT,
     WEBAUTHN_SK_ECDSA_CERT,
     "rsa-sha2-512-cert-v01@openssh.com",
     "rsa-sha2-256-cert-v01@openssh.com",
-    MLDSA_CERT,
 ];
 
 /// Returns true if `name` is one of the OpenSSH certificate key-type names.
 pub fn is_cert_name(name: &str) -> bool {
     // The ML-DSA composite's IANA name has no `-v01@openssh.com` suffix.
-    name.ends_with("-cert-v01@openssh.com") || name == MLDSA_CERT
+    name.ends_with("-cert-v01@openssh.com") || name == MLDSA_CERT || name == MLDSA87_CERT
 }
 
 /// Map a *negotiated* certificate key-type name (the one that appears on the
@@ -136,6 +140,7 @@ pub fn cert_name_to_plain(name: &str) -> Option<&'static str> {
         "rsa-sha2-256-cert-v01@openssh.com" => Some("rsa-sha2-256"),
         "ssh-rsa-cert-v01@openssh.com" => Some("ssh-rsa"),
         MLDSA_CERT => Some(MLDSA),
+        MLDSA87_CERT => Some(MLDSA87),
         SK_ED25519_CERT => Some(SK_ED25519),
         SK_ECDSA_CERT => Some(SK_ECDSA),
         WEBAUTHN_SK_ECDSA_CERT => Some(WEBAUTHN_SK_ECDSA),
@@ -153,6 +158,7 @@ pub fn cert_name_for_key_type(key_type: &str) -> Option<&'static str> {
         "ssh-rsa" | "rsa-sha2-512" => Some("rsa-sha2-512-cert-v01@openssh.com"),
         "rsa-sha2-256" => Some("rsa-sha2-256-cert-v01@openssh.com"),
         MLDSA => Some(MLDSA_CERT),
+        MLDSA87 => Some(MLDSA87_CERT),
         other => CERT_KEY_NAMES
             .iter()
             .copied()
@@ -172,6 +178,7 @@ fn blob_type_to_plain(name: &str) -> Option<&'static str> {
         "ecdsa-sha2-nistp521-cert-v01@openssh.com" => Some("ecdsa-sha2-nistp521"),
         "ssh-rsa-cert-v01@openssh.com" => Some("ssh-rsa"),
         MLDSA_CERT => Some(MLDSA),
+        MLDSA87_CERT => Some(MLDSA87),
         SK_ED25519_CERT => Some(SK_ED25519),
         SK_ECDSA_CERT => Some(SK_ECDSA),
         _ => None,
@@ -322,6 +329,12 @@ fn read_embedded_pubkey(key_type: &str, r: &mut Reader<'_>) -> Result<Vec<u8>> {
             let pk = r.read_string()?;
             crate::hostkey::MlDsa44Ed25519HostKey::from_public(pk)?;
             w.write_string(MLDSA.as_bytes());
+            w.write_string(pk);
+        }
+        MLDSA87_CERT => {
+            let pk = r.read_string()?;
+            crate::hostkey::MlDsa87P384HostKey::from_public(pk)?;
+            w.write_string(MLDSA87.as_bytes());
             w.write_string(pk);
         }
         // The plain key's fields, then its FIDO application.
@@ -809,6 +822,7 @@ impl CertificateBuilder {
             b"ecdsa-sha2-nistp521" => "ecdsa-sha2-nistp521-cert-v01@openssh.com",
             b"ssh-rsa" => "ssh-rsa-cert-v01@openssh.com",
             b"ssh-mldsa44-ed25519" => MLDSA_CERT,
+            b"ssh-mldsa87-p384" => MLDSA87_CERT,
             b"sk-ssh-ed25519@openssh.com" => SK_ED25519_CERT,
             b"sk-ecdsa-sha2-nistp256@openssh.com" => SK_ECDSA_CERT,
             _ => return Err(Error::Unsupported("cert: key type")),

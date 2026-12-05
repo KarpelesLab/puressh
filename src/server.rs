@@ -1410,7 +1410,7 @@ pub struct Config {
     /// [`Authenticator`]'s.
     pub pubkey_accepted_algorithms: Option<Vec<String>>,
     /// `PubkeyPostQuantumOnly`: accept publickey authentication only with
-    /// post-quantum keys (`ssh-mldsa87-es384`, `ssh-mldsa44-ed25519` and its
+    /// post-quantum keys (`ssh-mldsa87-p384`, `ssh-mldsa44-ed25519` and its
     /// certificate), and user certificates only with a post-quantum CA
     /// signature. Enforced by the server itself, before the
     /// [`Authenticator`] is asked, and reflected in `server-sig-algs`.
@@ -5600,6 +5600,7 @@ pub(crate) fn server_ext_info(cfg: &Config) -> ExtInfo {
         "rsa-sha2-512-cert-v01@openssh.com",
         "rsa-sha2-256-cert-v01@openssh.com",
         "ssh-mldsa44-ed25519-cert",
+        "ssh-mldsa87-p384-cert",
     ];
     const PLAIN: &[&str] = &[
         "ssh-ed25519",
@@ -5612,7 +5613,7 @@ pub(crate) fn server_ext_info(cfg: &Config) -> ExtInfo {
         "rsa-sha2-256",
         "ssh-mldsa44-ed25519",
         "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
-        "ssh-mldsa87-es384",
+        "ssh-mldsa87-p384",
     ];
     let accepted = |n: &str| {
         cfg.pubkey_accepted_algorithms

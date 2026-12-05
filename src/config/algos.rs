@@ -166,7 +166,7 @@ pub fn known_names(cat: AlgoCategory) -> Vec<&'static str> {
         AlgoCategory::CaSignature => {
             let mut names = CA_SIGNATURE_DEFAULTS.to_vec();
             names.push("ssh-mldsa44-ed25519");
-            names.push("ssh-mldsa87-es384");
+            names.push("ssh-mldsa87-p384");
             names
         }
     }
@@ -662,18 +662,19 @@ mod tests {
         assert_eq!(
             pk,
             [
+                "ssh-mldsa87-p384-cert",
                 "ssh-mldsa44-ed25519-cert",
+                "ssh-mldsa87-p384",
                 "ssh-mldsa44-ed25519",
-                "ssh-mldsa87-es384"
             ]
         );
-        let listed: Vec<String> = ["ssh-ed25519", "ssh-mldsa87-es384"]
+        let listed: Vec<String> = ["ssh-ed25519", "ssh-mldsa87-p384"]
             .iter()
             .map(|s| s.to_string())
             .collect();
         assert_eq!(
             post_quantum_only(AlgoCategory::PubkeyAccepted, Some(&listed)),
-            ["ssh-mldsa87-es384"]
+            ["ssh-mldsa87-p384"]
         );
         // Nothing post-quantum listed: nothing accepted.
         let classical = alloc::vec!["ssh-ed25519".to_string()];

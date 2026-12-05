@@ -105,12 +105,12 @@ cargo add puressh --features server
 | KEX (classical, configured only) | `ecdh-sha2-nistp{256,384,521}`           |
 | KEX (classical, configured only) | `diffie-hellman-group{14,16,18}-sha{256,512}` |
 | KEX (classical, configured only) | `diffie-hellman-group-exchange-sha256`   |
+| Host key    | `ecdsa-sha2-nistp{256,384,521}` (P-384 preferred over Ed25519 and P-256, and `ssh-keygen`'s default type, as in OpenSSH since 2026-12) |
 | Host key    | `ssh-ed25519`                            |
-| Host key    | `ecdsa-sha2-nistp{256,384,521}`          |
 | Host key    | `rsa-sha2-256`, `rsa-sha2-512`, `ssh-rsa` (with auto-upgrade via `server-sig-algs`) |
 | Public key  | `sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`, `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` (FIDO security keys) |
 | Host key (PQ) | `ssh-mldsa44-ed25519` (ML-DSA-44 + Ed25519 composite, OpenSSH 10.6's IANA name; a default, as there) |
-| Host / user key (PQ) | `ssh-mldsa87-es384` (ML-DSA-87 + ECDSA P-384 composite, the CNSA 2.0 level; draft-sun-ssh-composite-sigs, not in OpenSSH; `ssh-keygen -t mldsa87-es384`) |
+| Host / user key (PQ) | `ssh-mldsa87-p384` and `ssh-mldsa87-p384-cert` (ML-DSA-87 + ECDSA P-384 composite, the CNSA 2.0 level; draft-ietf-sshm-composite-sigs, OpenSSH's encoding; first in our preference order, while OpenSSH does not offer it by default yet; `ssh-keygen -t mldsa87-p384`) |
 | Cipher      | `chacha20-poly1305@openssh.com`          |
 | Cipher      | `aes{128,256}-gcm@openssh.com`           |
 | Cipher      | `aes{128,192,256}-ctr`                   |
@@ -240,8 +240,8 @@ to a host that was not set up for it.
 
 `ssh` and `sshd` also take the puressh-only `PubkeyPostQuantumOnly yes`:
 public-key authentication then uses post-quantum keys only
-(`ssh-mldsa87-es384`, `ssh-mldsa44-ed25519` and its certificates, the latter
-signed by a post-quantum CA). `ssh` offers no other key; `sshd` refuses any
+(`ssh-mldsa87-p384`, `ssh-mldsa44-ed25519` and their certificates, the
+latter signed by a post-quantum CA). `ssh` offers no other key; `sshd` refuses any
 other before looking it up and leaves the rest out of `server-sig-algs`. Set
 globally in `sshd_config`, a `Match` block cannot loosen it. Library servers
 get the same through `server::Config::pubkey_post_quantum_only`.

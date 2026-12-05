@@ -1300,7 +1300,7 @@ impl ServerAuth {
             // trusted: a classical one would be forgeable by whoever can
             // break it.
             if self.ca_signature_algorithms.is_empty() {
-                ca_algos = alloc::vec!["ssh-mldsa87-es384", "ssh-mldsa44-ed25519"];
+                ca_algos = alloc::vec!["ssh-mldsa87-p384", "ssh-mldsa44-ed25519"];
             } else {
                 ca_algos.retain(|a| crate::hostkey::is_post_quantum_algorithm(a));
             }
@@ -1566,8 +1566,8 @@ mod tests {
         let sid = [9u8; 32];
         let ed = crate::hostkey::Ed25519HostKey::from_seed([3; 32]);
         let mut rng = purecrypto::rng::OsRng;
-        let pq = crate::hostkey::MlDsa87Es384HostKey::from_private(
-            *crate::hostkey::mldsa87es384::generate_private(&mut rng),
+        let pq = crate::hostkey::MlDsa87P384HostKey::from_private(
+            *crate::hostkey::mldsa87p384::generate_private(&mut rng),
         )
         .unwrap();
         let run = |pq_only: bool, key: &dyn crate::hostkey::HostKey| {

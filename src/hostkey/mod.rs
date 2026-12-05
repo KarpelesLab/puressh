@@ -21,7 +21,7 @@ mod ed25519;
 #[cfg(feature = "alloc")]
 mod mldsa;
 #[cfg(feature = "alloc")]
-pub mod mldsa87es384;
+pub mod mldsa87p384;
 pub(crate) mod rsa;
 #[cfg(feature = "alloc")]
 pub mod sk;
@@ -65,7 +65,7 @@ pub use mldsa::MlDsa44Ed25519HostKey;
 #[cfg(feature = "alloc")]
 pub(crate) use mldsa::public_from_seeds as mldsa44_ed25519_public;
 #[cfg(feature = "alloc")]
-pub use mldsa87es384::MlDsa87Es384HostKey;
+pub use mldsa87p384::MlDsa87P384HostKey;
 #[cfg(feature = "alloc")]
 pub use rsa::{RsaSha1HostKey, RsaSha2_256HostKey, RsaSha2_512HostKey};
 #[cfg(feature = "alloc")]
@@ -73,24 +73,25 @@ pub use sk::{SkEcdsaP256Key, SkEd25519Key};
 
 /// Host-key / public-key signature algorithm names this build can verify
 /// (host-key signatures, publickey userauth, certificate CA signatures), in
-/// descending preference order.
+/// descending preference order: the post-quantum composites, then P-384
+/// ahead of Ed25519 and P-256, as OpenSSH has preferred since 2026-12.
 ///
 /// This is the canonical list config keywords (`HostKeyAlgorithms`,
 /// `PubkeyAcceptedAlgorithms`) validate against. Legacy bare `ssh-rsa`
 /// (SHA-1) is intentionally absent: it is gated behind the process-wide
 /// [`set_allow_rsa_sha1`] atomic and is not a default-acceptable name.
 pub const HOST_KEY_VERIFY_NAMES: &[&str] = &[
+    "ssh-mldsa87-p384",
+    "ssh-mldsa44-ed25519",
+    "ecdsa-sha2-nistp384",
     "ssh-ed25519",
     "ecdsa-sha2-nistp256",
-    "ecdsa-sha2-nistp384",
     "ecdsa-sha2-nistp521",
     "sk-ssh-ed25519@openssh.com",
     "sk-ecdsa-sha2-nistp256@openssh.com",
     "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
     "rsa-sha2-512",
     "rsa-sha2-256",
-    "ssh-mldsa44-ed25519",
-    "ssh-mldsa87-es384",
 ];
 
 /// The post-quantum signature algorithms: the composites that pair ML-DSA
@@ -98,9 +99,10 @@ pub const HOST_KEY_VERIFY_NAMES: &[&str] = &[
 /// A certificate counts by its own key type; its CA signature is judged
 /// separately, by the plain names.
 pub const POST_QUANTUM_SIGNATURE_NAMES: &[&str] = &[
-    "ssh-mldsa87-es384",
-    "ssh-mldsa44-ed25519",
+    "ssh-mldsa87-p384-cert",
+    "ssh-mldsa87-p384",
     "ssh-mldsa44-ed25519-cert",
+    "ssh-mldsa44-ed25519",
 ];
 
 /// Whether `name` is a post-quantum signature (or certificate key)
@@ -184,7 +186,7 @@ pub(crate) fn host_key_verify_by_name(
     match name {
         "ssh-ed25519" => Ok(Box::new(Ed25519HostKey::from_public_blob(blob)?)),
         "ssh-mldsa44-ed25519" => Ok(Box::new(MlDsa44Ed25519HostKey::from_public_blob(blob)?)),
-        "ssh-mldsa87-es384" => Ok(Box::new(MlDsa87Es384HostKey::from_public_blob(blob)?)),
+        "ssh-mldsa87-p384" => Ok(Box::new(MlDsa87P384HostKey::from_public_blob(blob)?)),
         "ecdsa-sha2-nistp256" => Ok(Box::new(EcdsaP256HostKey::from_public_blob(blob)?)),
         "ecdsa-sha2-nistp384" => Ok(Box::new(EcdsaP384HostKey::from_public_blob(blob)?)),
         "ecdsa-sha2-nistp521" => Ok(Box::new(EcdsaP521HostKey::from_public_blob(blob)?)),

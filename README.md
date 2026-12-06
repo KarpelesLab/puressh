@@ -17,8 +17,8 @@ those three features off, the crate is `#![forbid(unsafe_code)]`.
 > **Status: functional, pre-1.0.** Client, server, SFTP, SCP, port/agent/X11
 > and Unix-socket (StreamLocal) forwarding, `known_hosts`, and `ssh_config`
 > parsing are all implemented and tested against OpenSSH. Blocking, async,
-> tokio, and mio frontends share one sans-I/O core. The crate is `0.0.x`; the
-> public API may still change before 1.0.
+> tokio, and mio frontends share one sans-I/O core. The crate is `0.x`: the
+> public API may still change between minor releases until 1.0.
 
 ## Install
 
@@ -148,7 +148,7 @@ client is sans-IO underneath, and the blocking frontend sticks to `std`.
 Disable defaults for `no_std`:
 
 ```toml
-puressh = { version = "0.1.4", default-features = false, features = ["alloc"] }
+puressh = { version = "0.2", default-features = false, features = ["alloc"] }
 ```
 
 ## Quick start

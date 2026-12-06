@@ -43,6 +43,7 @@ const ERROR_PIPE_CONNECTED: i32 = 535;
 const ERROR_PIPE_NOT_CONNECTED: i32 = 233;
 const ERROR_IO_PENDING: i32 = 997;
 const ERROR_NOT_FOUND: i32 = 1168;
+const ERROR_SEM_TIMEOUT: i32 = 121;
 
 const GENERIC_READ: Dword = 0x8000_0000;
 const GENERIC_WRITE: Dword = 0x4000_0000;
@@ -622,22 +623,32 @@ impl PipeListener {
             h_event: event.0,
         };
         // SAFETY: ov and its event stay alive until the wait below completes.
-        if unsafe { ConnectNamedPipe(next.0, &mut ov) } == FALSE {
+        let connected = if unsafe { ConnectNamedPipe(next.0, &mut ov) } == FALSE {
             // SAFETY: reads the calling thread's last error.
             let code = unsafe { GetLastError() } as i32;
             match code {
-                ERROR_PIPE_CONNECTED => {}
+                ERROR_PIPE_CONNECTED => Ok(()),
                 ERROR_IO_PENDING => {
                     let mut n: Dword = 0;
                     // SAFETY: waits on this operation's own overlapped structure.
-                    check(unsafe { GetOverlappedResult(next.0, &mut ov, &mut n, TRUE) })?;
+                    check(unsafe { GetOverlappedResult(next.0, &mut ov, &mut n, TRUE) })
                 }
-                _ => return Err(io::Error::from_raw_os_error(code)),
+                // ERROR_NO_DATA (a client opened and closed the instance
+                // before it was accepted) and every other failure leave this
+                // instance unusable: ConnectNamedPipe on it would fail the
+                // same way forever.
+                _ => Err(io::Error::from_raw_os_error(code)),
             }
-        }
+        } else {
+            Ok(())
+        };
+        // Re-arm with a fresh instance either way. It is created before the
+        // old one is dropped, so the name never lapses and no other process
+        // can claim it as a first instance in between.
         let fresh = create_instance(&self.name, &self.descriptor, false)?;
-        let connected = std::mem::replace(&mut *next, fresh);
-        Ok(PipeConn::new(connected))
+        let used = std::mem::replace(&mut *next, fresh);
+        connected?;
+        Ok(PipeConn::new(used))
     }
 }
 
@@ -707,7 +718,22 @@ pub fn connect(name: &str) -> io::Result<PipeConn> {
         match err.raw_os_error() {
             Some(ERROR_PIPE_BUSY) => {
                 // SAFETY: waits for the server to create its next instance.
-                check(unsafe { WaitNamedPipeW(w.as_ptr(), NMPWAIT_USE_DEFAULT_WAIT) })?;
+                if unsafe { WaitNamedPipeW(w.as_ptr(), NMPWAIT_USE_DEFAULT_WAIT) } == FALSE {
+                    let wait_err = io::Error::last_os_error();
+                    match wait_err.raw_os_error() {
+                        // The default wait is short (the pipe is created
+                        // with a 0 default timeout): keep trying.
+                        Some(ERROR_SEM_TIMEOUT | ERROR_PIPE_BUSY) => {}
+                        // The master went away while we waited.
+                        Some(ERROR_FILE_NOT_FOUND) => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::NotFound,
+                                "no master is listening",
+                            ));
+                        }
+                        _ => return Err(wait_err),
+                    }
+                }
             }
             Some(ERROR_FILE_NOT_FOUND) => {
                 return Err(io::Error::new(

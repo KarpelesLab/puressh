@@ -779,6 +779,7 @@ fn splice(ctrl: Stream, chan: OwnedChannelStream, shared: &SharedClient) {
 mod bind_tests {
     use super::*;
     use std::fs;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn control_socket_is_bound_owner_only_and_never_clobbered() {

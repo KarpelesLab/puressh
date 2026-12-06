@@ -9,8 +9,8 @@
 //!
 //! Works with any agent speaking the standard protocol (puressh's
 //! `ssh-agent` or OpenSSH's), found through `$SSH_AUTH_SOCK`. Without files
-//! it adds the default identities (`~/.ssh/id_rsa`, `id_ecdsa`,
-//! `id_ed25519`) that exist; a key's certificate (`<file>-cert.pub`) is
+//! it adds the default identities (`~/.ssh/id_rsa`, `id_ecdsa`, … as ssh
+//! tries them, the XDG ones first in the XDG layout) that exist; a key's certificate (`<file>-cert.pub`) is
 //! added and removed along with it. `-h` restricts where added keys may be
 //! used (OpenSSH's destination constraints, with the hosts' keys from
 //! `known_hosts` or the `-H` files). Exit status: 0 on success, 1 on
@@ -271,19 +271,16 @@ mod imp {
         }
     }
 
+    /// OpenSSH's default identities that exist, in its order, from the
+    /// layout's directories (see `puressh::paths`). The FIDO `_sk` keys are
+    /// included whatever the build: the agent signs with them, not ssh-add.
     fn default_files() -> Vec<String> {
-        let home = std::env::var("HOME").unwrap_or_default();
-        [
-            "id_rsa",
-            "id_ecdsa",
-            "id_ecdsa_sk",
-            "id_ed25519",
-            "id_ed25519_sk",
-        ]
-        .iter()
-        .map(|n| format!("{home}/.ssh/{n}"))
-        .filter(|p| std::path::Path::new(p).exists())
-        .collect()
+        common::user_paths()
+            .default_identities(true)
+            .into_iter()
+            .filter(|p| p.exists())
+            .map(|p| p.display().to_string())
+            .collect()
     }
 
     /// A key or certificate file's public half: the key itself, or a
@@ -831,12 +828,20 @@ mod imp {
         }
 
         let hostkey_files = if o.hostkey_files.is_empty() {
-            vec![
-                "~/.ssh/known_hosts".to_string(),
-                "~/.ssh/known_hosts2".to_string(),
+            // ssh's default UserKnownHostsFile list, then the system files.
+            let mut user: Vec<String> = common::user_paths()
+                .user_known_hosts_files()
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            if user.is_empty() {
+                user = vec!["~/.ssh/known_hosts".into(), "~/.ssh/known_hosts2".into()];
+            }
+            user.extend([
                 "/etc/ssh/ssh_known_hosts".to_string(),
                 "/etc/ssh/ssh_known_hosts2".to_string(),
-            ]
+            ]);
+            user
         } else {
             o.hostkey_files.clone()
         };

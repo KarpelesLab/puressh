@@ -136,10 +136,10 @@ mod imp {
         let _ = fs::remove_file(path);
     }
 
-    /// Make one throwaway connection so that a blocked accept returns.
-    pub(crate) fn wake(path: &Path) {
-        let _ = UnixStream::connect(path);
-    }
+    /// Nothing to do: the Unix accept loop polls a non-blocking listener, so
+    /// it never waits on a connection made through the path (which may be
+    /// gone, or already belong to another master).
+    pub(crate) fn wake(_path: &Path) {}
 }
 
 #[cfg(all(windows, feature = "win-ipc"))]

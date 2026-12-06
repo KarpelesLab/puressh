@@ -328,6 +328,42 @@ fn run_master_daemon_serves_then_exits_after_idle() {
     let _ = srv.handle.join();
 }
 
+/// A ControlPersist master whose socket file was removed from under it (tmp
+/// cleaners, another `-O exit`) must still exit after its linger window:
+/// shutdown cannot depend on reaching the listener through its path.
+#[cfg(unix)]
+#[test]
+fn run_master_daemon_exits_after_socket_file_is_unlinked() {
+    let srv = spawn_server(b"unlinked-banner\n");
+    let shared = connect_and_auth(&srv);
+
+    let sock = unique_socket_path("unlinked");
+    let cfg = MasterConfig::new(sock.clone(), Persist::Seconds(1));
+    let daemon = thread::spawn(move || {
+        let _ = puressh::mux::run_master_daemon(cfg, shared);
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while puressh::mux::probe_master(&sock) != ProbeOutcome::Live {
+        assert!(Instant::now() < deadline, "daemon master never came up");
+        thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::remove_file(&sock).expect("unlink control socket");
+
+    let gone_by = Instant::now() + Duration::from_secs(8);
+    while !daemon.is_finished() {
+        assert!(
+            Instant::now() < gone_by,
+            "daemon master hung after its socket file was unlinked"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = daemon.join();
+
+    drop(srv.accepts);
+    let _ = srv.handle.join();
+}
+
 /// `ssh -O check` / `-O exit`: `send_control_command` against a running master.
 /// `check` on a live master returns true and on an absent path returns false;
 /// `exit` tears the master down and unlinks the socket.

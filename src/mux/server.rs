@@ -364,15 +364,33 @@ pub fn run_master_daemon_notify<F: FnOnce()>(
     Ok(())
 }
 
-/// Wake a blocked `accept()` by making one throwaway connection to the
-/// carrier (a Unix socket or a named pipe), so a master that is shutting down
-/// does not stay parked in `accept`.
+/// Wake the accept loop of a master that is shutting down.
+///
+/// On Windows the loop blocks in `accept()` and this makes one throwaway
+/// connection to the pipe, whose name lives as long as the listener does. On
+/// Unix it does nothing: the loop polls the listener instead (see
+/// [`accept_loop`]), because the socket file may already be gone.
 fn wake_accept(path: &Path) {
     transport::wake(path);
 }
 
-/// Accept incoming mux clients and spawn a session handler per connection.
+/// How often the Unix accept loop looks at the shutdown flag between clients.
+#[cfg(unix)]
+const ACCEPT_POLL: Duration = Duration::from_millis(50);
+
+/// Accept incoming mux clients and spawn a session handler per connection,
+/// until `shutdown`.
+///
+/// On Unix the listener is polled rather than blocked on, so shutdown never
+/// depends on reaching it through its path (which may be gone: `-O exit`
+/// callers and tmp cleaners remove it). On Windows the pipe name cannot be
+/// removed while the listener holds it, so a blocking accept woken by
+/// [`wake_accept`] is safe there.
 fn accept_loop(listener: Listener, shared: SharedClient, state: Arc<MasterState>) {
+    #[cfg(unix)]
+    if listener.set_nonblocking(true).is_err() {
+        return;
+    }
     loop {
         let accepted = transport::accept(&listener);
         // Check shutdown before the error path, so a broken listener cannot keep this
@@ -382,6 +400,11 @@ fn accept_loop(listener: Listener, shared: SharedClient, state: Arc<MasterState>
         }
         let stream = match accepted {
             Ok(s) => s,
+            #[cfg(unix)]
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(ACCEPT_POLL);
+                continue;
+            }
             Err(_) => {
                 thread::sleep(Duration::from_millis(10));
                 continue;

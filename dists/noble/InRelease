@@ -5,35 +5,35 @@ Origin: puressh
 Label: puressh
 Suite: noble
 Codename: noble
-Date: Tue, 10 Nov 2026 19:34:12 UTC
+Date: Sun, 06 Dec 2026 08:47:56 UTC
 Architectures: amd64 arm64
 Components: main
 Description: puressh apt repository (Ubuntu 24.04 LTS)
 MD5Sum:
- 7e21862178bfc6459d68ec387f7202c9 2081 main/binary-amd64/Packages
- bc7d43bf9afa1094878119976e23654d 979 main/binary-amd64/Packages.gz
+ 690507bcfb547c9d6d8d9ae17a921044 2085 main/binary-amd64/Packages
+ 3bc10daae59325f89d451059a9c93f19 981 main/binary-amd64/Packages.gz
  546d9e9e57a478fdab05b1a7e892d5d3 137 main/binary-amd64/Release
- eadbf81e069f53570cac7f3c6e286833 2080 main/binary-arm64/Packages
- 717fdbe5d02f1f0c41ec983d306cace5 976 main/binary-arm64/Packages.gz
+ fa68a33f23733300a05b7aa9617361f3 2084 main/binary-arm64/Packages
+ 05f34a1aae7eee056b40ebfe9c8eb7a2 979 main/binary-arm64/Packages.gz
  f834f5d089ad2bb7411bfbcc8ad2a700 137 main/binary-arm64/Release
 SHA1:
- 4571fd57d998b54ff8c1cc5043ce71c3fe7f76aa 2081 main/binary-amd64/Packages
- a81f534ca85a29821b3b28c0e4b68bfd8624d191 979 main/binary-amd64/Packages.gz
+ 70d459a24a04fd5461b1bef411c81b4089e6ff03 2085 main/binary-amd64/Packages
+ 7526e0aa794bb8ea7cd68399ecaf69de3b7e255d 981 main/binary-amd64/Packages.gz
  6ece7336d77a86de29667dcc0f415f268594ac60 137 main/binary-amd64/Release
- adb500e4607aad73126c64261a192a970a4bb40f 2080 main/binary-arm64/Packages
- 3c9ec5186cab9c16d6c61c490f4ed465fb757b3e 976 main/binary-arm64/Packages.gz
+ 2682fc01531b09aa918bc810dec47af8a826eb64 2084 main/binary-arm64/Packages
+ 08a5eab5879f1f7b7586744dc4001e203b8638ef 979 main/binary-arm64/Packages.gz
  0950a856847c462a7362dc925948a740d6e35feb 137 main/binary-arm64/Release
 SHA256:
- 71ea89bc689289ec4a6421dc457766b4e539c31ff8dbbbeb7f7ba3c5d60b2575 2081 main/binary-amd64/Packages
- 079750b2704e89f498177f2702c776074e7221e6af5e4baa8e76455b8378c4a2 979 main/binary-amd64/Packages.gz
+ 63bbc0681d44268cae5cd301d417b038e9750f83dcbadb11deef592c0e8792f4 2085 main/binary-amd64/Packages
+ 7ccb012a0b852f2c0580d4964dcc89a861031e09d16d4572230edf748f3197a4 981 main/binary-amd64/Packages.gz
  fab210d961d947199ef6e500fc61528d5a30718bbf73e91479d420ab112b02fb 137 main/binary-amd64/Release
- 8035bfa8839a9b442ef98066a975b2afd1d18748eedf5137ac33f59e9fc84f6f 2080 main/binary-arm64/Packages
- 918544c2112544dc006d26f608866be60d41fd05744fb5a405c5730bf386796f 976 main/binary-arm64/Packages.gz
+ a20d91e3023acd4ce5bfe71fde8779859f4226a2f43eec32b5c70adbec231ee4 2084 main/binary-arm64/Packages
+ 9526ce580970195dc94ba8f214ebe770f234b7767546c0a67094236b68cae405 979 main/binary-arm64/Packages.gz
  d4ef14c8d72df85f5e0b6d6975802625d9aae98e014b6777f78b4197e841210b 137 main/binary-arm64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQSz0DNWsael9pJF2V+SnvtLRY41WgUCavNxtAAKCRCSnvtLRY41
-WukcAQD6VUdbtUrPUW5NDjFTH74THjv0H5y/Tm2rrNJ8SUpyIwEA05BPhvNngdxR
-yqs0yr8R4/k6Nf3+MwXLPrfKGiry2QU=
-=fLyr
+iHUEARYKAB0WIQSz0DNWsael9pJF2V+SnvtLRY41WgUCaxUhPAAKCRCSnvtLRY41
+Wv7RAP4jhkZELKSP1/4B23uXV77XggAOT1IsiWz7DKMvX6NiFgD/ckDH79h6StSx
+0/YPaZXtq6mMgbFaCmVwyIbiXOvDVwU=
+=P+B0
 -----END PGP SIGNATURE-----

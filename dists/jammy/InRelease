@@ -5,35 +5,35 @@ Origin: puressh
 Label: puressh
 Suite: jammy
 Codename: jammy
-Date: Tue, 10 Nov 2026 19:34:12 UTC
+Date: Sun, 06 Dec 2026 08:47:56 UTC
 Architectures: amd64 arm64
 Components: main
 Description: puressh apt repository (Ubuntu 22.04 LTS)
 MD5Sum:
- 794e4e5ae2da92bd1b89037a59255837 2081 main/binary-amd64/Packages
- 015cad27b57e94fd744ada2ce6689095 982 main/binary-amd64/Packages.gz
+ 6ccc6f9eb4b8f486ea78ca9b47eb5dc3 2085 main/binary-amd64/Packages
+ 2d61951af31405a0358b0631c3998737 981 main/binary-amd64/Packages.gz
  93a99ac3714457e9fcb3a44a798ef4ba 137 main/binary-amd64/Release
- c008d6f1b59bb8fc10392441d87a7d63 2080 main/binary-arm64/Packages
- a1c0770bc17063182eb38bfbf6ba0fa8 980 main/binary-arm64/Packages.gz
+ 1076f8f997a3671672d75c262ba1fecc 2084 main/binary-arm64/Packages
+ 6c54a2644e9fdfd2ea71106e58fd6509 978 main/binary-arm64/Packages.gz
  88943a457b58d0a9ca1c852ca8a2536c 137 main/binary-arm64/Release
 SHA1:
- 1545d02d91933e7bbb68007ad04afad112ffaa2a 2081 main/binary-amd64/Packages
- f8378f7f093bf14a5fde6d8a49390acf4c517581 982 main/binary-amd64/Packages.gz
+ d35874368a44fc8c94bbe2c357992d185e6042f5 2085 main/binary-amd64/Packages
+ 66c02348b3064286b812cddc72052bd13b9ac126 981 main/binary-amd64/Packages.gz
  8e798b0f8f08109c66acf6361762cb4a37d027bf 137 main/binary-amd64/Release
- 38e3162b801473eb1ceb63edf5bc5a6001b05a8a 2080 main/binary-arm64/Packages
- 2d3d3115b587cee25eeb30e7259a82ccac5cf2b5 980 main/binary-arm64/Packages.gz
+ d3bd08888f24f7488a3b8c1b79e64d39265123e3 2084 main/binary-arm64/Packages
+ 46c51281dc389ceb6abe08b5ed23f89472a850d9 978 main/binary-arm64/Packages.gz
  087f4c9ca2e816a24450658c98d05c43fdace174 137 main/binary-arm64/Release
 SHA256:
- 32c5201132335597a6a026a29b147dcc12608a22c4bfab7daf07a140be3a3b4b 2081 main/binary-amd64/Packages
- 96caeac5709d468e2ca132fbefc46ebc3b701ad7769e1e9752480f19048ff725 982 main/binary-amd64/Packages.gz
+ 411068f1b37b5191be580952781ad647d5f68a5033036a213e5127dc96705806 2085 main/binary-amd64/Packages
+ ceb541f76622fe0f0d133a79418b1a23f2292016e6007c7ac3f041b7eef446e6 981 main/binary-amd64/Packages.gz
  e1c504c1629deb384d047fac8cc00ef66c024c3a4b108c6d732a4380fea2ee55 137 main/binary-amd64/Release
- dcf2e3cffc2d2a87f1dcebdab05a63a62e7d3934a4cd502111dfc09bd192e72b 2080 main/binary-arm64/Packages
- 52e004d86cc23043a7a955f9fda925d0262dd0bdc84a6500d30ec4f0a6e900f8 980 main/binary-arm64/Packages.gz
+ cfad9aa9e7125eab4be80ac5382407997bcaaf1376866a35b18b7d288ed24050 2084 main/binary-arm64/Packages
+ fcf1f61d92de4319b7ddfeb844a534cc11aadd39e179c2301c19af664b0ae300 978 main/binary-arm64/Packages.gz
  6bd9f346529c014441c566af33ba272b2436aab75ff0ca8cc52e8be5863e6d4f 137 main/binary-arm64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQSz0DNWsael9pJF2V+SnvtLRY41WgUCavNxtAAKCRCSnvtLRY41
-WoboAQD4fcoZ2AiW9XHjJwaspNrVJjKRN3jku6bRP6C3SED7bgD+KNouCtWopdkI
-KhIhx5d7x5U6rdXXk+kZbC/wUTCBOQM=
-=jvDU
+iHUEARYKAB0WIQSz0DNWsael9pJF2V+SnvtLRY41WgUCaxUhPAAKCRCSnvtLRY41
+WjzRAQDCJjF41vgdRS6eG06nxnN10raiopgW6TEY/zSLkXcRaAD/Vx54kBX6AsK1
+V6Neq1ziYqtbXjxA7xUlbLoD5k0VNwA=
+=k4kd
 -----END PGP SIGNATURE-----

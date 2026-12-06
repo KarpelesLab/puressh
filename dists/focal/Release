@@ -2,28 +2,28 @@ Origin: puressh
 Label: puressh
 Suite: focal
 Codename: focal
-Date: Tue, 10 Nov 2026 19:34:12 UTC
+Date: Sun, 06 Dec 2026 08:47:56 UTC
 Architectures: amd64 arm64
 Components: main
 Description: puressh apt repository (Ubuntu 20.04 LTS)
 MD5Sum:
- c3779bd73a29613039b9f7cecbacbf24 2081 main/binary-amd64/Packages
- acd83704dc31eeac178b21f7a4251912 981 main/binary-amd64/Packages.gz
+ 40cb3e63b9d23b77f5a1f4579b02c812 2085 main/binary-amd64/Packages
+ cd54213131c1be97a1069137a235336e 983 main/binary-amd64/Packages.gz
  298ef956a237dfa6b42c0a3762c8222d 137 main/binary-amd64/Release
- 20f0962b4be8dc81e2a3180f855bf317 2080 main/binary-arm64/Packages
- 9d9345006a7c3b465d1aa00512f06833 979 main/binary-arm64/Packages.gz
+ cdff196a7fb4a3abd19a7a97ae85d8f8 2084 main/binary-arm64/Packages
+ f8415f0f4b6ae5877679f0196d70196f 978 main/binary-arm64/Packages.gz
  94a0ca6d0e545af1ce80e4fe01bf942c 137 main/binary-arm64/Release
 SHA1:
- 3505b65086c72845a2966c9b58f5e44a87a0148e 2081 main/binary-amd64/Packages
- c97e37a3642eebf3ce1a8cac9af53dd68eb30416 981 main/binary-amd64/Packages.gz
+ 064005936f87c5e8f55e0a38ec14260208bdc5d3 2085 main/binary-amd64/Packages
+ 98ae09597bb6faa781e7fabba33c8ff4e65f956f 983 main/binary-amd64/Packages.gz
  ec52b0e3bda23da5a31fdf5197b387ae8dbab39d 137 main/binary-amd64/Release
- 4a2b831f3e34807bc93154ab58cd60742f4ec4e1 2080 main/binary-arm64/Packages
- 9a691cf605694cd62f743c1db12b6b1570d440ec 979 main/binary-arm64/Packages.gz
+ d3d91e84fb390a213f78f0e48d3b9eda0466e822 2084 main/binary-arm64/Packages
+ 8fa531b78a22152fc6334ae7ac185f587098adcf 978 main/binary-arm64/Packages.gz
  21b6fae3214495b75d6a470afb053e62db8c1e9a 137 main/binary-arm64/Release
 SHA256:
- c8c21980bf418186debf1f44ac16b1391f2fa9e4c4304a4df381731941398cf6 2081 main/binary-amd64/Packages
- 01529de8971bd18eb363d5d76fca28ef0704039bfa8b40172701c698a77c2575 981 main/binary-amd64/Packages.gz
+ 427aa6efb7b529a321db7c62cc2dbf82ee99bb9ac092bc9e89dfd9e620004d4e 2085 main/binary-amd64/Packages
+ fdcf80ce4adc8c0304f4b0e9e7243d04ec9a48c2e91c73d8161a07be8d8db54c 983 main/binary-amd64/Packages.gz
  945c044384fc5b8c19eb17d44d2e6a922019cfa9eb2b7577d811b634c67e3c70 137 main/binary-amd64/Release
- 954d5c0284ac1be81092db9d8fb87c24a69e091fa5ec4716c4957eb6c0fd9ad7 2080 main/binary-arm64/Packages
- 8809385d23e217bb52d47aed61178ae90250d965130865b529123fb6455018a2 979 main/binary-arm64/Packages.gz
+ cb73cf95f86d02584ac9dec024cddf230a7e07b21ded19b6a666e2a41f1ea519 2084 main/binary-arm64/Packages
+ 331eb84d5a172590a6523b9ff6c248727230c232e6ecaf7cfb331f5f92c94576 978 main/binary-arm64/Packages.gz
  7292213733e530f0db0d8b7fa19c001add151e9215c17ab6f80811df0fa62906 137 main/binary-arm64/Release

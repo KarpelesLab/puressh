@@ -1,19 +1,19 @@
 Package: puressh-client
-Version: 0.2.9-1
+Version: 0.2.10-1
 Architecture: arm64
 Maintainer: Mark Karpeles <mark@klb.jp>
-Installed-Size: 16200
+Installed-Size: 16688
 Depends: libc6 (>= 2.31)
 Recommends: openssh-client
 Provides: ssh-client
 Homepage: https://github.com/KarpelesLab/puressh
 Priority: optional
 Section: net
-Filename: pool/main/p/puressh-client/puressh-client_0.2.9-1_arm64.deb
-Size: 2575952
-SHA256: 866b17f1217be4daa849d45d76871964fa7788714c6c519ce4c32934fab3d667
-SHA1: 7dd2bd693227ed926094a6aa8aaae27b82fb5665
-MD5sum: 9e670dd18ba6b90759684aa7137b07b1
+Filename: pool/main/p/puressh-client/puressh-client_0.2.10-1_arm64.deb
+Size: 2652028
+SHA256: d184c9c95c81708b21eefa12dc5a49c2d9d71221c589514d5bd126de259c40cd
+SHA1: ad0f1e9857cc496d5a0eb9d6dcf9b324654dce52
+MD5sum: def0adade76ac0f7e3dd931647f24648
 Description: puressh secure shell (SSH) client programs, in place of OpenSSH's
  ssh, scp, sftp, ssh-add, ssh-agent, ssh-keygen, ssh-keyscan and ssh-copy-id
  from puressh, a pure-Rust SSH implementation, as drop-in replacements for
@@ -24,10 +24,10 @@ Description: puressh secure shell (SSH) client programs, in place of OpenSSH's
  is installed and get their names back when it is removed.
 
 Package: puressh-server
-Version: 0.2.9-1~ubuntu22.04
+Version: 0.2.10-1~ubuntu22.04
 Architecture: arm64
 Maintainer: Mark Karpeles <mark@klb.jp>
-Installed-Size: 7804
+Installed-Size: 8020
 Depends: libc6 (>= 2.31), libpam0g (>= 0.99.7.1), libpam-modules, libpam-runtime
 Recommends: libpam-systemd
 Provides: openssh-server (= 1:9.9p1-0puressh1), ssh-server
@@ -36,11 +36,11 @@ Replaces: openssh-server
 Homepage: https://github.com/KarpelesLab/puressh
 Priority: optional
 Section: net
-Filename: pool/main/p/puressh-server/puressh-server_0.2.9-1~ubuntu22.04_arm64.deb
-Size: 1758776
-SHA256: 5218cf44079766eaefe9af3c28425c4f2866f4a358e46302053ac4ccf6f79f5f
-SHA1: 85a5618cec119a5cbfca2406d2d7d222f3a65375
-MD5sum: 147577367d3a81c2d0817cb3eb5bbdc3
+Filename: pool/main/p/puressh-server/puressh-server_0.2.10-1~ubuntu22.04_arm64.deb
+Size: 1803480
+SHA256: cb65199d949ea9a6a0b91bfbc83dace9a9281b78fb81d0d8e2fca660caeb73b9
+SHA1: 3b1e9bbb200161930f55258b9a8a393a4afb78d2
+MD5sum: 16de342dd6728d5ba2fab72d72fd647f
 Description: puressh secure shell (SSH) server, replacing OpenSSH's
  sshd from puressh, a pure-Rust SSH implementation, packaged as a drop-in
  replacement for openssh-server: it reads /etc/ssh/sshd_config, uses the

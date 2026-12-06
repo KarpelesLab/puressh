@@ -67,6 +67,17 @@ pub fn sanitize_terminal_str(src: &str) -> String {
         .collect()
 }
 
+/// [`sanitize_terminal_str`] for multi-line text: line feeds are kept, every
+/// other control character is replaced. A bare `\n` cannot rewrite or hide
+/// what is already on the terminal, so a banner keeps its layout while escape
+/// sequences, carriage returns and the like are still neutralised.
+#[allow(dead_code)] // only the Windows ControlPersist launcher uses it
+pub fn sanitize_terminal_lines(src: &str) -> String {
+    src.chars()
+        .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
+        .collect()
+}
+
 /// Pick the effective username for an SSH session, in OpenSSH's order of
 /// precedence: explicit `-l user` wins; otherwise `user@host` syntax;
 /// otherwise the calling user's `$USER`.
@@ -381,10 +392,25 @@ pub fn read_kbdint_response(prompt: &str, echo: bool) -> std::io::Result<Zeroizi
     if let Some(answer) = relayed_answer(&prompt, !echo) {
         return answer;
     }
+    ask_on_tty(&prompt, echo)
+}
+
+/// Answer a prompt relayed by a background ControlPersist master. The text
+/// may span several lines (the host-key banner, fingerprint and randomart):
+/// line feeds are kept, every other control character is scrubbed, as the
+/// text carries server-derived data.
+#[allow(dead_code)] // only the Windows ControlPersist launcher uses it
+pub fn read_relayed_prompt(prompt: &str, echo: bool) -> std::io::Result<Zeroizing<String>> {
+    ask_on_tty(&sanitize_terminal_lines(prompt), echo)
+}
+
+/// Ask an already-sanitised `prompt` on the controlling terminal (or through
+/// `$SSH_ASKPASS` when there is none), with or without echo.
+fn ask_on_tty(prompt: &str, echo: bool) -> std::io::Result<Zeroizing<String>> {
     let Some(mut tty) = open_prompt_tty() else {
         // No terminal: an askpass helper is the only acceptable source
         // (OpenSSH routes keyboard-interactive prompts through it too).
-        return try_ssh_askpass(&prompt)?.ok_or_else(no_tty_error);
+        return try_ssh_askpass(prompt)?.ok_or_else(no_tty_error);
     };
     tty.output.write_all(prompt.as_bytes())?;
     tty.output.flush()?;
@@ -402,6 +428,12 @@ pub fn read_kbdint_response(prompt: &str, echo: bool) -> std::io::Result<Zeroizi
 /// `$SSH_ASKPASS`; never from a redirected stdin.
 #[allow(dead_code)] // not every binary prompts for secrets
 pub fn read_secret(prompt: &str) -> std::io::Result<Zeroizing<String>> {
+    // A background ControlPersist master has no terminal: its key
+    // passphrases and PINs are asked by the launching ssh. With no relay
+    // installed (every other process) this is a no-op.
+    if let Some(answer) = relayed_answer(prompt, true) {
+        return answer;
+    }
     if let Some(mut tty) = open_prompt_tty() {
         tty.output.write_all(prompt.as_bytes())?;
         tty.output.flush()?;
@@ -2722,6 +2754,17 @@ mod target_tests {
     fn sanitize_preserves_printable_and_unicode() {
         let s = "Password for café (日本語): ";
         assert_eq!(sanitize_terminal_str(s), s);
+    }
+
+    #[test]
+    fn sanitize_terminal_lines_keeps_line_feeds_only() {
+        let banner = "The authenticity of host 'h' can't be established.\n\
+                      +---[ED25519 256]--+\n|  .o  |\n\x1b[2J\r\tx\u{9b}y\n";
+        let out = sanitize_terminal_lines(banner);
+        assert_eq!(out.lines().count(), 4);
+        assert!(out.contains("|  .o  |\n"));
+        assert!(out.ends_with("|\n?[2J??x?y\n"), "{out:?}");
+        assert!(!out.chars().any(|c| c.is_control() && c != '\n'));
     }
 
     #[test]

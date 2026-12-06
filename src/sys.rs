@@ -2,7 +2,7 @@
 //! expose, obtained without `unsafe` (the crate forbids it outside `ffi`)
 //! or a syscall-wrapper dependency.
 
-#![cfg(all(unix, any(feature = "multichannel", feature = "server")))]
+#![cfg(all(unix, feature = "std"))]
 
 use std::fs::File;
 use std::os::fd::OwnedFd;

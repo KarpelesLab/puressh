@@ -185,6 +185,12 @@ pub mod scp;
 #[cfg(feature = "std")]
 pub mod known_hosts;
 
+// Where the client tools keep the user's files (`~/.ssh` or the XDG base
+// directories). Shared by the bundled binaries; not a stable API.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub mod paths;
+
 #[cfg(all(feature = "std", unix))]
 pub mod agent;
 

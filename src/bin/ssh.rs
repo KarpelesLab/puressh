@@ -7303,7 +7303,8 @@ fn run_session(
             // `ssh -tt host cmd`) would otherwise close the remote console
             // before its output is delivered: give it a moment, as OpenSSH's
             // client effectively does by waiting on its own event loop.
-            if want_pty && !stdin_tty {
+            // Windows builds only; elsewhere EOF goes out at once, as before.
+            if cfg!(windows) && want_pty && !stdin_tty {
                 thread::sleep(std::time::Duration::from_millis(150));
             }
             // Half-close: the remote command sees EOF on its stdin.

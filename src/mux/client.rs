@@ -479,9 +479,11 @@ pub fn run_client(
     let in_write = write_half.clone();
     let in_done = done.clone();
     // A PTY session whose local stdin is already at EOF (a scripted
-    // `ssh -tt host cmd` through a master) must give the remote console a
-    // moment before EOF tears it down, or the command's output is lost.
-    let eof_grace = req.want_pty && !io::stdin().is_terminal();
+    // `ssh -tt host cmd` through a master) must give a Windows server's
+    // ConPTY a moment before EOF tears it down, or the command's output is
+    // lost. Only Windows builds wait: elsewhere EOF goes out at once, as
+    // before.
+    let eof_grace = cfg!(windows) && req.want_pty && !io::stdin().is_terminal();
     let t_in = thread::spawn(move || {
         let mut buf = [0u8; 32 * 1024];
         let mut stdin = io::stdin();

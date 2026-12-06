@@ -151,3 +151,70 @@ fn session_stream_exec_with_handlers_installed() {
     assert_eq!(s.exit_status(), Some(1));
     assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
 }
+
+/// A `tcpip-forward` handler that takes longer than the pump's 50 ms read
+/// timeout to answer, as a slow server does.
+struct SlowForward(DefaultTcpipForwardHandler);
+impl puressh::server::TcpipForwardHandler for SlowForward {
+    fn bind(
+        &self,
+        user: &str,
+        bind_address: &str,
+        bind_port: u16,
+        ctx: puressh::server::ForwardContext,
+    ) -> puressh::error::Result<u16> {
+        thread::sleep(Duration::from_millis(400));
+        self.0.bind(user, bind_address, bind_port, ctx)
+    }
+    fn unbind(&self, user: &str, bind_address: &str, bind_port: u16) -> puressh::error::Result<()> {
+        self.0.unbind(user, bind_address, bind_port)
+    }
+}
+
+#[test]
+fn global_request_survives_pump_read_timeout() {
+    // `ssh -O forward -R` against a master: the pump has set a 50 ms read
+    // timeout on the connection, and the global request's reply must still
+    // be waited for rather than fail on the first timeout.
+    let client_seed = [10u8; 32];
+    let blob = Ed25519HostKey::from_seed(client_seed).public_blob();
+    let factory: Arc<dyn AuthenticatorFactory> =
+        Arc::new(move || -> Box<dyn Authenticator> { Box::new(OneKey(blob.clone())) });
+    let cfg = ServerConfig::new(
+        vec![Box::new(Ed25519HostKey::from_seed([9u8; 32]))],
+        factory,
+        vec!["publickey"],
+        Arc::new(NoExec),
+    )
+    .with_tcpip_forward(Arc::new(SlowForward(
+        DefaultTcpipForwardHandler::permit_localhost_only(),
+    )));
+    let mut server = Server::bind("127.0.0.1:0", cfg).expect("bind");
+    let addr = server.local_addr().expect("addr");
+    thread::spawn(move || {
+        let _ = server.accept_one();
+    });
+
+    let mut cfg = ClientConfig::new(HostKeyPolicy::AcceptAny);
+    cfg.timeout = Some(Duration::from_secs(10));
+    let mut client = Client::connect(addr, cfg).expect("connect");
+    client
+        .authenticate_publickey(USER, Box::new(Ed25519HostKey::from_seed(client_seed)))
+        .expect("auth");
+    let shared = SharedClient::from(client);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pump = shared.clone();
+    let pump_stop = stop.clone();
+    let pumper = thread::spawn(move || {
+        pump.pump_while(|| !pump_stop.load(std::sync::atomic::Ordering::SeqCst))
+    });
+    // Let the pump install its short read timeout first.
+    thread::sleep(Duration::from_millis(100));
+
+    let port = shared
+        .request_tcpip_forward("127.0.0.1", 0)
+        .expect("tcpip-forward reply slower than the pump interval");
+    assert_ne!(port, 0);
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    pumper.join().unwrap().expect("pump");
+}

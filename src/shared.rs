@@ -1333,14 +1333,10 @@ impl SharedClient {
     }
 }
 
-/// Open a session channel under an already-held lock guard. Returns the
-/// new local channel id with its mailbox slot initialised; the caller is
-/// responsible for sending whatever subsystem / exec / shell request it
-/// needs next (still under the same lock).
-///
-/// `what` is a short tag used in error messages.
-/// Read the next packet, retrying across read timeouts. The request and open
-/// helpers must not fail just because the pump interval elapsed, so they loop.
+/// Read the next packet, retrying across read timeouts. The request, open
+/// and global-reply helpers must not fail just because the pump interval
+/// (the short read timeout [`SharedClient::pump_while`] sets) elapsed, so
+/// they loop.
 fn read_packet_retrying(g: &mut Inner) -> Result<Vec<u8>> {
     loop {
         if let Some(payload) = g.client.read_one_packet_maybe_timeout()? {
@@ -1349,6 +1345,12 @@ fn read_packet_retrying(g: &mut Inner) -> Result<Vec<u8>> {
     }
 }
 
+/// Open a session channel under an already-held lock guard. Returns the
+/// new local channel id with its mailbox slot initialised; the caller is
+/// responsible for sending whatever subsystem / exec / shell request it
+/// needs next (still under the same lock).
+///
+/// `what` is a short tag used in error messages.
 fn open_session_under_lock(g: &mut Inner, what: &'static str) -> Result<u32> {
     let (local_id, open_payload) = g.client.conn.open(ChannelOpen::Session)?;
     g.client.write_payload(&open_payload)?;
@@ -1422,7 +1424,7 @@ fn await_global_reply_under_lock(g: &mut Inner) -> Result<Vec<u8>> {
                 "global request: reply loop did not converge",
             ));
         }
-        let payload = g.client.read_one_packet()?;
+        let payload = read_packet_retrying(g)?;
         g.last_rx = std::time::Instant::now();
         match g.client.conn.on_packet(&payload)? {
             ChannelEvent::GlobalSuccess { .. } | ChannelEvent::GlobalFailure

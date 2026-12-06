@@ -352,6 +352,9 @@ has an invalid `sig_host`. Then:
 - `~/.ssh/puressh/knock_hosts`: hosts that answered a knock, used by `auto`
   to knock immediately next time. Entries expire after 30 days without use.
 
+In the XDG layout (README, "Where the client tools keep your files") both
+files are in `$XDG_CACHE_HOME/puressh/` instead.
+
 ## 7. Defaults
 
 | Setting | Default |

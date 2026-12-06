@@ -246,6 +246,48 @@ other before looking it up and leaves the rest out of `server-sig-algs`. Set
 globally in `sshd_config`, a `Match` block cannot loosen it. Library servers
 get the same through `server::Config::pubkey_post_quantum_only`.
 
+### Where the client tools keep your files (`~/.ssh` or XDG)
+
+By default everything is in `~/.ssh`, as with OpenSSH. On Unix, the client
+tools (`ssh`, `sftp`, `scp`, `ssh-keygen`, `ssh-add`) can use the XDG base
+directories instead. They all pick the layout the same way:
+
+1. `~/.ssh/config` exists: `~/.ssh`, exactly as before.
+2. Otherwise, `$XDG_CONFIG_HOME/ssh/config` exists: the XDG layout.
+   `XDG_CONFIG_HOME` defaults to `~/.config`; an empty or relative value is
+   ignored, as the XDG spec says.
+3. Otherwise: `~/.ssh`.
+
+`ssh -F file` still reads only that file, and the layout decides the other
+paths. In the XDG layout:
+
+| What | Where | Also read |
+|------|-------|-----------|
+| config (relative `Include`s start here) | `$XDG_CONFIG_HOME/ssh/config` | |
+| default identities (`id_rsa`, `id_ecdsa`, …) | `$XDG_CONFIG_HOME/ssh/` | `~/.ssh/` |
+| default `UserKnownHostsFile` | `$XDG_DATA_HOME/ssh/known_hosts` | `~/.ssh/known_hosts`, `~/.ssh/known_hosts2` |
+| knock caches | `$XDG_CACHE_HOME/puressh/` | |
+
+`XDG_DATA_HOME` defaults to `~/.local/share` and `XDG_CACHE_HOME` to
+`~/.cache`. Keys and host keys you already have in `~/.ssh` keep working.
+New files go to the XDG paths: keys from `ssh-keygen` without `-f`, and new
+`known_hosts` entries (`$XDG_DATA_HOME/ssh` is created with mode 0700). `ssh -G`
+prints the paths in use. Paths in your configuration are used as written:
+`~` is always `$HOME`.
+
+The XDG layout is only used when it is as private as `~/.ssh` has to be.
+These must be owned by you (the base directories may also be owned by root)
+and writable by no one else: `$XDG_CONFIG_HOME/ssh` and the config file in
+it, `$XDG_DATA_HOME/ssh` and `$XDG_CACHE_HOME/puressh` where they exist, and
+the base directories themselves. Symlinks are followed, and their targets
+are checked. If a check fails, the tools print one warning naming the path
+and use `~/.ssh` without reading the XDG files.
+
+`sshd` is not affected: the server does not look at a user's environment, so
+`AuthorizedKeysFile` keeps its default. To accept keys from an XDG-style
+location, list a path relative to the home directory, for example
+`AuthorizedKeysFile .ssh/authorized_keys .config/ssh/authorized_keys`.
+
 ## Module layout
 
 ```

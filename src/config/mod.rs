@@ -10,7 +10,8 @@
 //!
 //! The module is `alloc`-only — it parses `&str`. Reading the file off disk
 //! and choosing the search path is up to the caller (the bin/common helpers
-//! do this for `~/.ssh/config` and `/etc/ssh/ssh_config`).
+//! do this for `~/.ssh/config`, or its XDG counterpart, and
+//! `/etc/ssh/ssh_config`).
 //!
 //! ## Example
 //!

@@ -14,7 +14,10 @@
 //! file currently being parsed. That matches OpenSSH's actual behaviour for
 //! anything other than the top-level user / system entry points (which the
 //! caller chooses anyway, when they decide which file to feed to
-//! [`SshClientConfig::load`](super::SshClientConfig::load)).
+//! [`SshClientConfig::load`](super::SshClientConfig::load)). So in the XDG
+//! layout (`crate::paths`), where the user config is
+//! `$XDG_CONFIG_HOME/ssh/config`, a relative `Include` in it starts from
+//! `$XDG_CONFIG_HOME/ssh`.
 //!
 //! Failure to **open** a referenced file is non-fatal (the directive is
 //! ignored, mirroring OpenSSH which warns but continues). Failure to

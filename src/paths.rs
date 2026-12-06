@@ -720,7 +720,7 @@ mod tests {
         h.file(".config/ssh/extra.conf", "Host gw\n  User fromxdg\n");
         let p = UserPaths::resolve(&h.env());
         assert_eq!(p.layout(), Layout::Xdg, "{:?}", p.warning());
-        let cfg = crate::config::SshClientConfig::load(&p.user_config().unwrap()).unwrap();
+        let cfg = crate::config::SshClientConfig::load(p.user_config().unwrap()).unwrap();
         assert_eq!(cfg.lookup("gw").user.as_deref(), Some("fromxdg"));
     }
 }

@@ -718,8 +718,19 @@ fn fingerprint_key(path: &str) -> Result<PublicKey, String> {
     }
 }
 
+/// The user's file layout (`~/.ssh` or XDG, see [`puressh::paths`]); the
+/// first caller prints why an XDG configuration was not used, if it wasn't.
+fn user_paths() -> &'static puressh::paths::UserPaths {
+    let paths = puressh::paths::UserPaths::current();
+    if let Some(w) = paths.take_warning() {
+        eprintln!("Warning: {w}");
+    }
+    paths
+}
+
 /// The default key file for `-t` (ECDSA without it), under the home
-/// directory, as OpenSSH's `ask_filename` picks it.
+/// directory (`$XDG_CONFIG_HOME/ssh` in the XDG layout), as OpenSSH's
+/// `ask_filename` picks it.
 fn default_key_file(args: &Args) -> Result<String, String> {
     let ty = args
         .type_
@@ -738,6 +749,18 @@ fn default_key_file(args: &Args) -> Result<String, String> {
         "mldsa87-p384" | "ssh-mldsa87-p384" => "id_mldsa87_p384",
         _ => return Err(format!("{FATAL}bad key type")),
     };
+    // XDG layout: the XDG file, unless only the `~/.ssh` one exists.
+    let paths = user_paths();
+    if paths.layout() == puressh::paths::Layout::Xdg
+        && let Some(xdg) = paths.identity_path(name)
+    {
+        let legacy = paths.legacy_dir().map(|d| d.join(name));
+        let file = match legacy {
+            Some(l) if !xdg.exists() && l.exists() => l,
+            _ => xdg,
+        };
+        return Ok(file.display().to_string());
+    }
     #[cfg(unix)]
     let home = unix_sys::passwd_entry(unix_sys::getuid()).map(|(_, dir)| dir);
     #[cfg(not(unix))]
@@ -797,8 +820,16 @@ fn run_generate(args: &Args) -> Result<i32, String> {
     let file = match &args.file {
         Some(f) => f.clone(),
         None => {
-            let home = std::env::var("HOME").map_err(|_| "$HOME is not set")?;
-            let default = format!("{home}/.ssh/id_{}", ty.replace('-', "_"));
+            let name = format!("id_{}", ty.replace('-', "_"));
+            // New keys go to `$XDG_CONFIG_HOME/ssh` in the XDG layout.
+            let paths = user_paths();
+            let default = match paths.identity_path(&name) {
+                Some(p) if paths.layout() == puressh::paths::Layout::Xdg => p.display().to_string(),
+                _ => {
+                    let home = std::env::var("HOME").map_err(|_| "$HOME is not set")?;
+                    format!("{home}/.ssh/{name}")
+                }
+            };
             let answer = ask(&format!(
                 "Enter file in which to save the key ({default}): "
             ))
@@ -1480,15 +1511,33 @@ fn run_change_passphrase(args: &Args) -> Result<i32, String> {
 }
 
 /// Resolve `-f`, falling back to `$HOME/.ssh/known_hosts` for the
-/// `-R`/`-F`/`-H` modes (matching OpenSSH).
+/// `-R`/`-F`/`-H` modes (matching OpenSSH; `$XDG_DATA_HOME/ssh/known_hosts`
+/// in the XDG layout).
 fn resolve_known_hosts_path(args: &Args) -> Result<String, String> {
     let path = match &args.file {
         Some(f) => f.clone(),
         None => {
-            let home = std::env::var("HOME").map_err(|_| {
-                "no -f given and $HOME is unset; cannot locate default known_hosts".to_string()
-            })?;
-            format!("{home}/.ssh/known_hosts")
+            let paths = user_paths();
+            // XDG layout: the XDG known_hosts, unless only `~/.ssh`'s
+            // exists (ssh reads both, so -R/-F must reach that one too).
+            match paths.known_hosts() {
+                Some(xdg) if paths.layout() == puressh::paths::Layout::Xdg => {
+                    let legacy = paths.legacy_dir().map(|d| d.join("known_hosts"));
+                    match legacy {
+                        Some(l) if !xdg.exists() && l.exists() => l,
+                        _ => xdg,
+                    }
+                    .display()
+                    .to_string()
+                }
+                _ => {
+                    let home = std::env::var("HOME").map_err(|_| {
+                        "no -f given and $HOME is unset; cannot locate default known_hosts"
+                            .to_string()
+                    })?;
+                    format!("{home}/.ssh/known_hosts")
+                }
+            }
         }
     };
     if args.verbose >= 3 {

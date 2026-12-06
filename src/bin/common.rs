@@ -1324,11 +1324,43 @@ pub fn connect_agent_credentials() -> Result<Vec<ClientCredential>, String> {
     Ok(Vec::new())
 }
 
-/// Compute the user's default known_hosts path: `$HOME/.ssh/known_hosts`.
-/// Returns `None` if `$HOME` is unset.
+/// The user's file layout (`~/.ssh` or XDG, see [`puressh::paths`]), the
+/// same for every caller in this process. The first caller prints why an
+/// XDG configuration was not used, if it wasn't.
+pub fn user_paths() -> &'static puressh::paths::UserPaths {
+    let paths = puressh::paths::UserPaths::current();
+    if let Some(w) = paths.take_warning() {
+        eprintln!("Warning: {w}");
+    }
+    paths
+}
+
+/// The known_hosts file new host keys go to: `~/.ssh/known_hosts`, or
+/// `$XDG_DATA_HOME/ssh/known_hosts` in the XDG layout. Returns `None` if
+/// `$HOME` is unset.
 pub fn default_known_hosts_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".ssh").join("known_hosts"))
+    user_paths().known_hosts()
+}
+
+/// OpenSSH's default `UserKnownHostsFile` list (`~/.ssh/known_hosts
+/// ~/.ssh/known_hosts2`; in the XDG layout `$XDG_DATA_HOME/ssh/known_hosts`
+/// first): the first is written to, all are read. In the XDG layout the
+/// first one's directory is made (0700) if missing, so it can be written.
+pub fn default_user_known_hosts_files() -> Vec<PathBuf> {
+    let paths = user_paths();
+    let _ = paths.ensure_data_dir();
+    paths.user_known_hosts_files()
+}
+
+/// `path` with a leading `$HOME/` shown as `~/`, as OpenSSH prints the
+/// default identity files.
+pub fn tilde_path(path: &Path) -> String {
+    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty())
+        && let Ok(rest) = path.strip_prefix(&home)
+    {
+        return format!("~/{}", rest.display());
+    }
+    path.display().to_string()
 }
 
 /// SHA-256 fingerprint, base64-encoded (no padding), formatted as
@@ -2097,10 +2129,11 @@ fn log_verbose_here(at: &std::panic::Location<'_>) -> bool {
     })
 }
 
-/// OpenSSH-style default identity paths under `$HOME/.ssh/`, in
-/// preference order. Returns an empty vector when `$HOME` is unset
-/// (no defaults to try, no error — callers fall back to the password
-/// flow).
+/// The default identity paths, in preference order (see
+/// [`puressh::paths::UserPaths::default_identities`]): OpenSSH's names
+/// under `~/.ssh/`, or in the XDG layout under `$XDG_CONFIG_HOME/ssh/` and
+/// then `~/.ssh/`. Empty when `$HOME` is unset (no defaults to try, no
+/// error — callers fall back to the password flow).
 ///
 /// We deliberately omit:
 ///   - `id_dsa` — DSA is removed from modern OpenSSH defaults; our
@@ -2113,21 +2146,7 @@ fn log_verbose_here(at: &std::panic::Location<'_>) -> bool {
 /// each with [`try_load_default_identity`] which silently treats a
 /// missing file as "skip".
 pub fn default_identity_paths() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME") else {
-        return Vec::new();
-    };
-    let dot_ssh = PathBuf::from(home).join(".ssh");
-    // OpenSSH's order (it also lists the FIDO `_sk` keys, which we lack).
-    [
-        "id_rsa",
-        "id_ecdsa",
-        "id_ed25519",
-        "id_mldsa44_ed25519",
-        "id_mldsa87_p384",
-    ]
-    .iter()
-    .map(|name| dot_ssh.join(name))
-    .collect()
+    user_paths().default_identities(false)
 }
 
 /// Load a default-discovery identity *silently*.
@@ -2176,8 +2195,10 @@ pub fn try_load_default_identity(path: &Path) -> Result<Option<PrivateKey>, Stri
 /// Load an `ssh_config(5)` for client binaries.
 ///
 /// When `explicit` is `Some`, ONLY that file is parsed (matching OpenSSH's
-/// `-F` behaviour). When `None`, both `~/.ssh/config` and
-/// `/etc/ssh/ssh_config` are read in that order — the user file wins for
+/// `-F` behaviour). When `None`, both the user's config (`~/.ssh/config`,
+/// or `$XDG_CONFIG_HOME/ssh/config` in the XDG layout, see
+/// [`user_paths`]) and `/etc/ssh/ssh_config` are read in that order — the
+/// user file wins for
 /// scalar options and both contribute to cumulative lists.
 ///
 /// A missing file is silently skipped. Errors: a file that exists but won't
@@ -2203,11 +2224,10 @@ pub fn load_client_config(
     // loaded independently so its `Include`s anchor to that file's directory;
     // the two block lists are then layered with the user file on top.
     let mut cfg: Option<SshClientConfig> = None;
-    if let Some(home) = std::env::var_os("HOME") {
-        let user = PathBuf::from(home).join(".ssh").join("config");
-        if user.exists() {
-            cfg = Some(load_user_config(&user, expand)?);
-        }
+    if let Some(user) = user_paths().user_config()
+        && user.exists()
+    {
+        cfg = Some(load_user_config(&user, expand)?);
     }
     let system = Path::new("/etc/ssh/ssh_config");
     if system.exists() {
@@ -2228,7 +2248,8 @@ pub fn load_client_config(
 /// (arbitrary command execution), `IdentityFile`, `StrictHostKeyChecking no`,
 /// and friends into every session the victim starts.
 ///
-/// The rule holds for `~/.ssh/config` and for every file it brings in with
+/// The rule holds for `~/.ssh/config` (or its XDG counterpart) and for
+/// every file it brings in with
 /// `Include`, at any depth, exactly like OpenSSH (an included file that
 /// another user can write is the same injection); `-F file` is an explicit
 /// user choice and `/etc/ssh/ssh_config` (with its includes) is

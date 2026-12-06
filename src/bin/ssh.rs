@@ -1834,7 +1834,8 @@ fn hop_connect_error(idx: usize, stage: &str, e: puressh::Error) -> String {
 }
 
 /// The `UserKnownHostsFile` list (`-o` / config, else OpenSSH's default
-/// `~/.ssh/known_hosts ~/.ssh/known_hosts2`); empty for `none`.
+/// `~/.ssh/known_hosts ~/.ssh/known_hosts2`, after the XDG known_hosts in
+/// the XDG layout); empty for `none`.
 fn user_known_hosts_files(cli: &Cli, cfg_block: &puressh::config::ClientOptions) -> Vec<PathBuf> {
     let spec = cli
         .known_hosts_path
@@ -1844,13 +1845,7 @@ fn user_known_hosts_files(cli: &Cli, cfg_block: &puressh::config::ClientOptions)
     match spec {
         Some(s) if s.trim().eq_ignore_ascii_case("none") => Vec::new(),
         Some(s) => s.split_whitespace().map(PathBuf::from).collect(),
-        None => match common::default_known_hosts_path() {
-            Some(p) => {
-                let second = p.with_file_name("known_hosts2");
-                vec![p, second]
-            }
-            None => Vec::new(),
-        },
+        None => common::default_user_known_hosts_files(),
     }
 }
 
@@ -2452,10 +2447,20 @@ fn print_config(
                 .map(|p| format!("identityfile {p}")),
         );
     } else {
+        // OpenSSH's full list (`~/.ssh/id_rsa`, …), from the layout's
+        // directories (as written without a home directory).
+        let defaults = common::user_paths().default_identities(true);
+        if defaults.is_empty() {
+            out.extend(
+                puressh::paths::DEFAULT_IDENTITY_NAMES
+                    .iter()
+                    .map(|n| format!("identityfile ~/.ssh/{n}")),
+            );
+        }
         out.extend(
-            DEFAULT_IDENTITY_NAMES
+            defaults
                 .iter()
-                .map(|n| format!("identityfile ~/.ssh/{n}")),
+                .map(|p| format!("identityfile {}", common::tilde_path(p))),
         );
     }
     out.push(format!(
@@ -2480,11 +2485,16 @@ fn print_config(
         .map(|p| p.display().to_string())
         .or_else(|| c.user_known_hosts.clone())
         .unwrap_or_else(|| {
-            format!(
-                "{} {}",
-                expand_tilde("~/.ssh/known_hosts"),
-                expand_tilde("~/.ssh/known_hosts2")
-            )
+            let files = common::user_paths().user_known_hosts_files();
+            if files.is_empty() {
+                // No home directory: as written.
+                return "~/.ssh/known_hosts ~/.ssh/known_hosts2".into();
+            }
+            files
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
         });
     out.push(format!("userknownhostsfile {known_hosts}"));
     out.push(format!(
@@ -2623,18 +2633,6 @@ const DEFAULT_XAUTH: &str = "/usr/bin/xauth";
 /// (OpenSSH 10).
 const DEFAULT_IPQOS: (u32, u32) = (0xb8, 0x00);
 
-/// The default `IdentityFile`s, in OpenSSH's order (`~/.ssh/` names; the
-/// FIDO `_sk` ones are tried only by a build with security keys).
-const DEFAULT_IDENTITY_NAMES: [&str; 7] = [
-    "id_rsa",
-    "id_ecdsa",
-    "id_ecdsa_sk",
-    "id_ed25519",
-    "id_ed25519_sk",
-    "id_mldsa44_ed25519",
-    "id_mldsa87_p384",
-];
-
 /// `ssh -Z`: the public keys authentication would try, in OpenSSH's order
 /// and its `format_identity` words: user certificates, the agent's keys
 /// (those an identity file names first, as that file), then the other
@@ -2680,8 +2678,8 @@ fn dump_pubkeys(cli: &Cli, cfg_block: &puressh::config::ClientOptions, identitie
             files.push((p, key, true));
         }
     } else {
-        for n in DEFAULT_IDENTITY_NAMES {
-            let p = expand_tilde(&format!("~/.ssh/{n}"));
+        for p in common::user_paths().default_identities(true) {
+            let p = p.display().to_string();
             let key = public_of(&p);
             files.push((p, key, false));
         }
@@ -8655,7 +8653,8 @@ fn main() -> ExitCode {
 
 /// Client side of the puressh UDP knock (`docs/knock.md` §6) for the direct
 /// TCP path: identity selection, the sig1 and knock-host caches under
-/// `~/.ssh/puressh/`, and pinning the session to the ACCEPT's host key.
+/// `~/.ssh/puressh/` (`$XDG_CACHE_HOME/puressh/` in the XDG layout), and
+/// pinning the session to the ACCEPT's host key.
 #[cfg(feature = "knock")]
 mod knock_support {
     use super::*;
@@ -8793,12 +8792,11 @@ mod knock_support {
             .collect()
     }
 
+    /// A cache file: `~/.ssh/puressh/<name>`, or
+    /// `$XDG_CACHE_HOME/puressh/<name>` in the XDG layout (losing one only
+    /// costs a slower next connection).
     fn cache_path(name: &str) -> Option<PathBuf> {
-        let dir = expand_tilde("~/.ssh/puressh");
-        if dir.starts_with('~') {
-            return None;
-        }
-        Some(PathBuf::from(dir).join(name))
+        Some(common::user_paths().cache_dir()?.join(name))
     }
 
     fn hex(b: &[u8]) -> String {

@@ -59,7 +59,7 @@ mod win;
 // just `client` so the lib still compiles in `multichannel`-off builds.
 #[cfg(feature = "multichannel")]
 mod server;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "multichannel"))]
 pub use server::PeerCheck;
 #[cfg(feature = "multichannel")]
 pub use server::{

@@ -2135,18 +2135,16 @@ fn log_verbose_here(at: &std::panic::Location<'_>) -> bool {
 /// then `~/.ssh/`. Empty when `$HOME` is unset (no defaults to try, no
 /// error — callers fall back to the password flow).
 ///
-/// We deliberately omit:
-///   - `id_dsa` — DSA is removed from modern OpenSSH defaults; our
-///     key parser doesn't accept it.
-///   - `id_ecdsa_sk`, `id_ed25519_sk` — FIDO/U2F security-key keys
-///     need a hardware-token handshake (`sk-*` algorithms) that
-///     puressh doesn't implement yet.
+/// The FIDO keys (`id_ecdsa_sk`, `id_ed25519_sk`) are on the list, as in
+/// OpenSSH's, when this build can sign with them (feature `security-key`,
+/// on by default). `id_dsa` is not: DSA is gone from OpenSSH's defaults and
+/// our key parser refuses it.
 ///
 /// The returned paths are absolute and may not exist on disk; pair
 /// each with [`try_load_default_identity`] which silently treats a
 /// missing file as "skip".
 pub fn default_identity_paths() -> Vec<PathBuf> {
-    user_paths().default_identities(false)
+    user_paths().default_identities(cfg!(feature = "security-key"))
 }
 
 /// Load a default-discovery identity *silently*.

@@ -3273,8 +3273,11 @@ fn run() -> Result<i32, String> {
         return run_mux_client(&cli, &cfg_block, &dec.path);
     }
 
+    // A background master never attaches to another master: its stdio is the
+    // launcher's control channel. Losing a start-up race makes its bind fail,
+    // and the launcher then attaches to the winner.
     #[cfg(any(unix, all(windows, feature = "win-ipc")))]
-    if let Some(ref dec) = mux_decision {
+    if !daemon && let Some(ref dec) = mux_decision {
         use puressh::config::ControlMaster;
         // Client role: if master is auto/no and a live master answers, attach
         // to it and run the session as a new channel — no second TCP/KEX/auth.
@@ -3290,58 +3293,23 @@ fn run() -> Result<i32, String> {
             }
             match puressh::mux::probe_master(&dec.path) {
                 puressh::mux::ProbeOutcome::Live => {
-                    // `-L` / `-D` ride the mux carrier: each accepted local
-                    // connection opens its own OPEN_DIRECT_TCPIP control
-                    // connection to the master, which dials the destination
-                    // over its SSH connection. `-R`, `-A` and `-X`/`-Y` need
-                    // the master's own session machinery, which this mux
-                    // protocol does not carry: such a session gets its own
-                    // connection instead (and leaves the master alone).
-                    // `-R`: the master listens on the server for us, as
-                    // OpenSSH's mux client asks it to.
-                    if !cli.remotes.is_empty() && !cli.agent_forward && cli.x11_forward.is_none() {
-                        for (kind, spec) in cli.forward_specs.iter().filter(|(k, _)| *k == b'R') {
-                            match puressh::mux::request_forward(&dec.path, *kind, spec, false) {
-                                Ok(port) if port != 0 => {
-                                    warn!("Allocated port {port} for remote forward to {spec}")
-                                }
-                                Ok(_) => {}
-                                Err(e) => {
-                                    eprintln!("mux_client_forward: forwarding request failed: {e}");
-                                    return Ok(255);
-                                }
-                            }
-                        }
-                        if cli.locals.is_empty() && dynamics.is_empty() {
-                            if cli.no_command {
-                                return Ok(0);
-                            }
-                            return run_mux_client(&cli, &cfg_block, &dec.path);
-                        }
-                    }
-                    if cli.agent_forward || cli.x11_forward.is_some() {
+                    // `-R`, `-L` and `-D` ride the master (see
+                    // `run_via_live_master`). `-A`, `-X`/`-Y` and `-W` need
+                    // session or channel machinery this mux protocol does not
+                    // carry: such an invocation gets its own connection
+                    // instead (and leaves the master alone).
+                    if cli.agent_forward || cli.x11_forward.is_some() || cli.stdio_forward.is_some()
+                    {
                         vlog(
                             1,
-                            "mux: -A/-X need their own connection; not using the master",
+                            "mux: -A/-X/-W need their own connection; not using the master",
                         );
                         if let Some(d) = mux_decision.as_mut() {
                             d.become_master = false;
                         }
                     } else {
                         vlog(1, &format!("mux: reusing master at {}", dec.path.display()));
-                        if !cli.locals.is_empty() || !dynamics.is_empty() {
-                            // `-N` alongside `-L`/`-D` over mux is fine: we just
-                            // serve the listeners and never open a session.
-                            return run_mux_forwarding(&cli, &dynamics, &dec.path);
-                        }
-                        if cli.no_command {
-                            return Err(
-                                "-N over a multiplexed (ControlMaster) connection requires at \
-                             least one of -L or -D (the only forwards a mux client can carry)"
-                                    .into(),
-                            );
-                        }
-                        return run_mux_client(&cli, &cfg_block, &dec.path);
+                        return run_via_live_master(&cli, &cfg_block, &dynamics, &dec.path);
                     }
                 }
                 puressh::mux::ProbeOutcome::Stale | puressh::mux::ProbeOutcome::Absent => {
@@ -3362,8 +3330,11 @@ fn run() -> Result<i32, String> {
     // that connects and authenticates for itself. Start it now and attach as
     // a mux client; connecting here first would leave the daemon with an
     // authenticated socket it cannot inherit.
-    #[cfg(not(unix))]
+    // `-W` never becomes a master (it returns before the master role, as on
+    // Unix), so it connects directly.
+    #[cfg(all(windows, feature = "win-ipc"))]
     if !daemon
+        && cli.stdio_forward.is_none()
         && let Some(ref dec) = mux_decision
         && dec.become_master
         && !matches!(dec.persist, puressh::mux::Persist::No)
@@ -3594,17 +3565,18 @@ fn run() -> Result<i32, String> {
     }
     authenticate_client(&mut client, &connect_host, &user, credentials, &cfg_block)?;
 
-    // Background master (Windows ControlPersist): serve the control pipe in
-    // place of a session. See the bootstrap module.
+    // A background master (Windows ControlPersist) goes through the same
+    // post-authentication setup as any master — AddKeysToAgent, forwards,
+    // keepalives, UpdateHostKeys — and then serves the control pipe in
+    // `become_master` instead of running a session.
     #[cfg(all(windows, feature = "win-ipc"))]
-    if daemon {
-        let dec = mux_decision
+    if daemon
+        && !mux_decision
             .as_ref()
-            .filter(|d| d.become_master)
-            .ok_or_else(|| String::from("background master started without a master role"))?;
-        return bootstrap::serve_background_master(dec, client);
+            .is_some_and(|d| d.become_master && !matches!(d.persist, puressh::mux::Persist::No))
+    {
+        return Err("background master started without a persistent master role".into());
     }
-    let _ = daemon;
 
     // AddKeysToAgent yes: push the supplied identities into the local agent.
     maybe_add_keys_to_agent(&cfg_block, &cli);
@@ -4412,11 +4384,17 @@ fn run_local_command(cmd: &str) {
     #[cfg(not(unix))]
     let (shell, flag) = ("cmd".to_string(), "/C");
     vlog(3, &format!("Executing {shell} {flag} \"{cmd}\""));
-    if let Err(e) = std::process::Command::new(&shell)
-        .arg(flag)
-        .arg(cmd)
-        .status()
-    {
+    let mut command = std::process::Command::new(&shell);
+    command.arg(flag).arg(cmd);
+    // A background ControlPersist master's stdin and stdout are its control
+    // channel to the launcher: keep the command off them (its output goes
+    // to the master's log, as its stderr does).
+    if bootstrap::is_daemon() {
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::io::stderr());
+    }
+    if let Err(e) = command.status() {
         warn!(
             "Couldn't execute {shell} -c \"{cmd}\": {}",
             common::io_reason(&e)
@@ -6176,13 +6154,20 @@ where
         daemonize_master(dec, cli, cfg_block, shared, cfg, start_serving)
     }
     // Windows cannot fork an authenticated socket into a child. The
-    // persistent master there is a fresh process that connects (and
-    // authenticates) on its own; run() starts it before connecting, so this
-    // point is unreachable on Windows.
+    // persistent master there is a fresh process (the bootstrap module's
+    // background master) that connected and authenticated on its own and
+    // now serves here; it tells its launcher once the pipe is bound.
     #[cfg(not(unix))]
     {
-        let _ = (cli, cfg_block, shared, cfg, start_serving);
-        Err("internal: ControlPersist on Windows starts its master before connecting".to_string())
+        let _ = (cli, cfg_block);
+        if !bootstrap::is_daemon() {
+            return Err(
+                "internal: ControlPersist on Windows starts its master before connecting".into(),
+            );
+        }
+        start_serving(&shared);
+        puressh::mux::run_master_daemon_notify(cfg, shared, bootstrap::notify_ready)?;
+        Ok(0)
     }
 }
 
@@ -6190,12 +6175,14 @@ where
 ///
 /// Windows cannot fork an authenticated connection into a detached child, so
 /// the master there is a fresh copy of this program that connects and
-/// authenticates on its own, relaying its prompts back to this process. Once
-/// its control pipe is ready we attach as an ordinary mux client.
+/// authenticates on its own, relaying its prompts back to this process. It
+/// sets up the forwards of this command line (`-L`, `-D`, `-R`) itself, as
+/// the forked Unix master does; once its control pipe is ready we run the
+/// session as an ordinary mux client.
 ///
 /// Under `ControlMaster yes` a live master is refused; under `auto` it is
 /// shared, including when another invocation won the start-up race.
-#[cfg(not(unix))]
+#[cfg(all(windows, feature = "win-ipc"))]
 fn start_background_master_and_attach(
     dec: &MuxDecision,
     cli: &Cli,
@@ -6212,36 +6199,68 @@ fn start_background_master_and_attach(
                 dec.path.display()
             ));
         }
-        return attach_after_master(cli, cfg_block, dynamics, &dec.path);
+        return run_via_live_master(cli, cfg_block, dynamics, &dec.path);
+    }
+    // Agent and X11 forwarding are not available on Windows: the master
+    // ignores them (into its log), so say so here where the user sees it.
+    if cli.agent_forward {
+        warn!("Warning: agent forwarding is not supported on this platform; ignoring -A");
+    }
+    if cli.x11_forward.is_some() {
+        warn!("Warning: X11 forwarding is not supported on this platform; ignoring -X/-Y");
     }
     match bootstrap::start_background_master(&dec.path) {
-        Ok(()) => attach_after_master(cli, cfg_block, dynamics, &dec.path),
+        // The new master serves this command line's forwards itself.
+        Ok(()) => {
+            if cli.no_command {
+                return Ok(0);
+            }
+            run_mux_client(cli, cfg_block, &dec.path)
+        }
         // Another invocation may have started a master for this path first.
         Err(e) => {
             if shares && matches!(puressh::mux::probe_master(&dec.path), ProbeOutcome::Live) {
-                return attach_after_master(cli, cfg_block, dynamics, &dec.path);
+                return run_via_live_master(cli, cfg_block, dynamics, &dec.path);
             }
             Err(e)
         }
     }
 }
 
-/// Run this invocation against the master at `path`: `-L`/`-D` as listeners,
-/// otherwise the session as a new channel.
-#[cfg(not(unix))]
-fn attach_after_master(
+/// Run this invocation over a master that is already live at `path`: `-R`
+/// is asked of the master (as OpenSSH's mux client does), `-L`/`-D` become
+/// local listeners whose connections go through it, and the session (unless
+/// `-N`) is a new channel on its connection. `-A`, `-X` and `-W` are not
+/// carried by the mux protocol: the caller connects directly for those.
+#[cfg(any(unix, all(windows, feature = "win-ipc")))]
+fn run_via_live_master(
     cli: &Cli,
     cfg_block: &puressh::config::ClientOptions,
     dynamics: &[DynamicForward],
     path: &std::path::Path,
 ) -> Result<i32, String> {
+    for (kind, spec) in cli.forward_specs.iter().filter(|(k, _)| *k == b'R') {
+        match puressh::mux::request_forward(path, *kind, spec, false) {
+            Ok(port) if port != 0 => warn!("Allocated port {port} for remote forward to {spec}"),
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("mux_client_forward: forwarding request failed: {e}");
+                return Ok(255);
+            }
+        }
+    }
     if !cli.locals.is_empty() || !dynamics.is_empty() {
+        // `-N` alongside `-L`/`-D` over mux is fine: we just serve the
+        // listeners and never open a session.
         return run_mux_forwarding(cli, dynamics, path);
     }
     if cli.no_command {
+        if !cli.remotes.is_empty() {
+            return Ok(0);
+        }
         return Err(
             "-N over a multiplexed (ControlMaster) connection requires at \
-                    least one of -L or -D (the only forwards a mux client can carry)"
+             least one of -L, -D or -R (the only forwards a mux client can carry)"
                 .into(),
         );
     }

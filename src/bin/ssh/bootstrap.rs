@@ -40,8 +40,11 @@ pub enum Frame {
 }
 
 /// Whether this process is the background master started by a launcher.
+/// Only the Windows ControlPersist launcher starts one; elsewhere the variable
+/// is ignored, so a stray environment cannot divert prompts or stdout.
 pub fn is_daemon() -> bool {
-    std::env::var_os(DAEMON_ENV).is_some_and(|v| !v.is_empty())
+    cfg!(all(windows, feature = "win-ipc"))
+        && std::env::var_os(DAEMON_ENV).is_some_and(|v| !v.is_empty())
 }
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -149,20 +152,11 @@ pub fn report_failure(message: &str) {
     let _ = write_frame(&mut out, &Frame::Error(message.to_string()));
 }
 
-/// Serve the control pipe as the background master. Ready goes to the launcher as soon
-/// as the pipe is bound, and before any client is served.
-#[cfg(all(windows, feature = "win-ipc"))]
-pub fn serve_background_master(
-    dec: &super::MuxDecision,
-    client: puressh::client::Client,
-) -> Result<i32, String> {
-    let cfg = puressh::mux::MasterConfig::new(dec.path.clone(), dec.persist);
-    let shared: puressh::shared::SharedClient = client.into();
-    puressh::mux::run_master_daemon_notify(cfg, shared, || {
-        let mut out = io::stdout().lock();
-        let _ = write_frame(&mut out, &Frame::Ready);
-    })?;
-    Ok(0)
+/// Tell the launcher the control pipe is bound and the master is serving.
+/// Called by the background master once, before any client is served.
+pub fn notify_ready() {
+    let mut out = io::stdout().lock();
+    let _ = write_frame(&mut out, &Frame::Ready);
 }
 
 /// Start the background master for control_path, and wait until it is ready. Prompts
@@ -185,7 +179,7 @@ pub fn start_background_master(control_path: &Path) -> Result<(), String> {
     loop {
         match read_frame(&mut from_master) {
             Ok(Frame::Prompt { secret, text }) => {
-                let answer = crate::common::read_kbdint_response(&text, !secret).map_err(|e| {
+                let answer = crate::common::read_relayed_prompt(&text, !secret).map_err(|e| {
                     format!("mux: cannot answer a prompt from the background master: {e}")
                 })?;
                 write_frame(&mut to_master, &Frame::Answer(answer))

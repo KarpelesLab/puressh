@@ -22,11 +22,30 @@ those three features off, the crate is `#![forbid(unsafe_code)]`.
 
 ## Install
 
-### Ubuntu (apt)
+### Ubuntu (PPA)
 
-A signed apt repository is published for 20.04, 22.04 and 24.04 (amd64 and
-arm64). `puressh-server` is a drop-in replacement for `openssh-server`;
-`puressh-client` installs the client programs alongside OpenSSH's.
+[`ppa:karpeleslab/puressh`](https://launchpad.net/~karpeleslab/+archive/ubuntu/puressh)
+carries packages built by Launchpad from source for 22.04 (jammy), 24.04
+(noble), 26.04 (resolute) and 26.10 (stonking). Every release is uploaded to it
+automatically.
+
+```sh
+sudo add-apt-repository ppa:karpeleslab/puressh
+sudo apt install puressh-server   # and/or: puressh-client
+```
+
+`puressh-server` is a drop-in replacement for `openssh-server`;
+`puressh-client` installs the client programs alongside OpenSSH's (diverting
+them to `/usr/bin/<name>.openssh`). PPA versions sort above the packages from
+the apt repository and GitHub releases below, so the PPA takes over from them.
+See [`packaging/launchpad/README.md`](packaging/launchpad/README.md) for how
+the packages are built and uploaded.
+
+### Ubuntu (apt repository)
+
+A signed apt repository is also published for 20.04, 22.04 and 24.04 (amd64
+and arm64); it is the only option on 20.04, which has no Rust toolchain recent
+enough for Launchpad to build puressh.
 
 ```sh
 curl -fsSL https://karpeleslab.github.io/puressh/puressh-archive-keyring.asc \

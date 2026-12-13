@@ -194,6 +194,9 @@ pub mod pkcs11;
 pub mod server;
 
 #[cfg(feature = "std")]
+mod file_open;
+
+#[cfg(feature = "std")]
 pub mod sftp;
 
 #[cfg(feature = "std")]

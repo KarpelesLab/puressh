@@ -11,11 +11,12 @@
 //! at parse time, but a defence-in-depth check on the resolved path still
 //! refuses anything that would land outside the base.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use super::protocol::{Header, ScpError, read_header, read_payload_term, write_fatal, write_ok};
+use crate::file_open::OpenOptions;
 
 /// Default cap on a single incoming file's payload size: 64 GiB. See
 /// [`Receiver::with_max_file_size`].
@@ -394,8 +395,6 @@ impl<S: Read + Write> Receiver<S> {
         }
         // Not truncated on open: as OpenSSH's sink, the file is cut to the
         // new size after the payload, so copying a file onto itself works.
-        let mut open_opts = OpenOptions::new();
-        open_opts.create(true).write(true).truncate(false);
         // On Unix, refuse to follow a symlink that races into existence
         // between the stat above and the open below. `O_NOFOLLOW` causes
         // `open(2)` to fail with `ELOOP` if the final component is a
@@ -404,12 +403,13 @@ impl<S: Read + Write> Receiver<S> {
         // A file this creates gets the peer's permission bits, which the
         // kernel reduces by the umask; one that exists keeps its mode
         // (unless `-p`, below), as with OpenSSH's sink.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            open_opts.custom_flags(libc::O_NOFOLLOW);
-            open_opts.mode(mode & 0o777);
-        }
+        let open_opts = OpenOptions {
+            create: true,
+            write: true,
+            no_follow: true,
+            mode: Some(mode & 0o777),
+            ..Default::default()
+        };
         let f = match open_opts.open(&target) {
             Ok(f) => f,
             Err(e) => {
@@ -437,8 +437,6 @@ impl<S: Read + Write> Receiver<S> {
             use std::os::unix::fs::PermissionsExt;
             let _ = f.set_permissions(fs::Permissions::from_mode(mode & 0o7777));
         }
-        #[cfg(not(unix))]
-        let _ = mode;
         if let Some((mtime, atime)) = self.pending_times.take()
             && self.opts.preserve_times
         {
@@ -538,17 +536,19 @@ fn create_dir_mode(path: &Path, _mode: u32) -> std::io::Result<()> {
 /// Give a received directory its final mode (best effort).
 #[cfg(unix)]
 fn finish_dir_mode(path: &Path, mode: DirMode) {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
     // Chmod a descriptor opened with `O_NOFOLLOW` instead of the path:
     // `fs::set_permissions` does a path-based `chmod(2)` that *follows*
     // symlinks, so a swap of the directory for a link would redirect the
     // chmod onto an arbitrary file. Opening refuses a symlink, and
     // `fchmod` then acts on the directory we opened.
-    let Ok(dir) = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-        .open(path)
-    else {
+    let options = OpenOptions {
+        read: true,
+        no_follow: true,
+        directory: true,
+        ..Default::default()
+    };
+    let Ok(dir) = options.open(path) else {
         return;
     };
     let mode = match mode {
@@ -570,16 +570,17 @@ fn finish_dir_mode(_path: &Path, mode: DirMode) {
 
 #[cfg(unix)]
 fn set_times(path: &Path, mtime: i64, atime: i64) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     use std::time::{Duration, SystemTime};
     let m = SystemTime::UNIX_EPOCH + Duration::from_secs(mtime.max(0) as u64);
     let a = SystemTime::UNIX_EPOCH + Duration::from_secs(atime.max(0) as u64);
     // `O_NOFOLLOW` so a planted symlink at the final component cannot
     // redirect `set_modified` onto an arbitrary file.
-    let f = std::fs::File::options()
-        .write(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
+    let f = OpenOptions {
+        write: true,
+        no_follow: true,
+        ..Default::default()
+    }
+    .open(path)?;
     f.set_modified(m)?;
     // set_times is on FileTimes since 1.75; for now we set modified
     // (atime requires libc::utimes — defer to a follow-up).

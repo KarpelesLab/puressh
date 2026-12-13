@@ -149,6 +149,41 @@ fn open_write_read_close() {
 }
 
 #[test]
+fn exclusive_create_append_and_truncate() {
+    use super::types::{FXF_APPEND, FXF_EXCL};
+
+    let tmp = TempDir::new("open-flags");
+    let (a, b) = pair();
+    let h = spawn_server(SftpServerOptions::new(tmp.path()), a);
+    let mut client = SftpClient::new(b).unwrap();
+
+    let flags = FXF_WRITE | FXF_CREAT | FXF_EXCL;
+    let file = client.open(b"f", flags, Attrs::default()).unwrap();
+    client.write(&file, 0, b"first").unwrap();
+    client.close(&file).unwrap();
+    assert!(
+        client
+            .open(b"f", flags | FXF_TRUNC, Attrs::default())
+            .is_err()
+    );
+
+    let file = client
+        .open(b"f", FXF_WRITE | FXF_APPEND, Attrs::default())
+        .unwrap();
+    client.write(&file, 0, b"second").unwrap();
+    client.close(&file).unwrap();
+    assert_eq!(fs::read(tmp.path().join("f")).unwrap(), b"firstsecond");
+
+    let file = client
+        .open(b"f", FXF_WRITE | FXF_TRUNC, Attrs::default())
+        .unwrap();
+    client.close(&file).unwrap();
+    assert_eq!(fs::metadata(tmp.path().join("f")).unwrap().len(), 0);
+    drop(client);
+    h.join().unwrap();
+}
+
+#[test]
 fn stat_returns_size_and_mode() {
     let tmp = TempDir::new("stat");
     fs::write(tmp.path().join("a.txt"), b"abc").unwrap();

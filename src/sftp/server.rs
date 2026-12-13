@@ -7,7 +7,7 @@
 //! state.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions, ReadDir};
+use std::fs::{self, File, ReadDir};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,7 @@ use super::types::{
     Attrs, FXF_APPEND, FXF_CREAT, FXF_EXCL, FXF_READ, FXF_TRUNC, FXF_WRITE, FxpStatus, NameEntry,
     SFTP_VERSION, SftpError,
 };
+use crate::file_open::OpenOptions;
 use crate::format::Reader;
 
 /// Default cap on client-requested `set_len` values (1 GiB). See
@@ -367,47 +368,22 @@ impl SftpServerSession {
         if want_write {
             self.require_writable()?;
         }
-        let mut opt = OpenOptions::new();
-        opt.read(pflags & FXF_READ != 0);
-        if want_write {
-            opt.write(true);
-        }
-        if pflags & FXF_APPEND != 0 {
-            opt.append(true);
-        }
-        if pflags & FXF_TRUNC != 0 {
-            opt.truncate(true);
-        }
-        if pflags & FXF_EXCL != 0 {
-            opt.create_new(true);
-        } else if pflags & FXF_CREAT != 0 {
-            opt.create(true);
-        }
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            // Inside a jail, refuse to traverse a symlink at the final
-            // component. Combined with the lexical jail check on the
-            // resolved path, this prevents an attacker who planted (or
-            // received-uploaded) a symlink inside the jail from escaping
-            // via open. Best-effort: TOCTOU on intermediate components is
-            // still possible — see SftpServerOptions::root for the real
-            // confinement caveat.
-            if self.opts.root.is_some() {
-                opt.custom_flags(nix::libc::O_NOFOLLOW);
-            }
-            if let Some(perm) = attrs.permissions {
-                let masked = mask_mode(perm, self.opts.allow_special_bits);
-                opt.mode(masked);
-            }
-        }
-        let _ = &attrs;
-
-        let file = match opt.open(&p) {
-            Ok(f) => f,
-            Err(e) => return Err(map_open_err(e)),
+        // In a jail, refuse to follow the final symlink on Unix. Intermediate
+        // components are still subject to the limits in SftpServerOptions::root.
+        let options = OpenOptions {
+            read: pflags & FXF_READ != 0,
+            write: want_write,
+            append: pflags & FXF_APPEND != 0,
+            truncate: pflags & FXF_TRUNC != 0,
+            create_new: pflags & FXF_EXCL != 0,
+            create: pflags & FXF_CREAT != 0,
+            mode: attrs
+                .permissions
+                .map(|p| mask_mode(p, self.opts.allow_special_bits)),
+            no_follow: self.opts.root.is_some(),
+            directory: false,
         };
+        let file = options.open(&p).map_err(map_open_err)?;
         let handle = self.alloc_handle(FileHandle::File {
             file,
             path: p,
@@ -1325,10 +1301,7 @@ fn attrs_from_metadata(md: &fs::Metadata) -> Attrs {
 /// (0o170000) are always stripped because the syscalls below take just the
 /// permission portion.
 ///
-/// Only the Unix code paths apply uploaded modes (Windows ignores the
-/// permission bits entirely), so gate the helper to `cfg(unix)` to avoid a
-/// dead-code lint on Windows.
-#[cfg(unix)]
+/// Only Unix applies the resulting mode when creating a file.
 fn mask_mode(mode: u32, allow_special_bits: bool) -> u32 {
     if allow_special_bits {
         mode & 0o7777
@@ -1342,15 +1315,8 @@ fn mask_mode(mode: u32, allow_special_bits: bool) -> u32 {
 /// planted symlink can't distinguish "absent" from "is a symlink".
 fn map_open_err(e: io::Error) -> SftpError {
     #[cfg(unix)]
-    {
-        if let Some(40) = e.raw_os_error() {
-            // ELOOP on Linux
-            return SftpError::status_msg(FxpStatus::NoSuchFile, "symlink rejected");
-        }
-        if let Some(62) = e.raw_os_error() {
-            // ELOOP on macOS/BSD
-            return SftpError::status_msg(FxpStatus::NoSuchFile, "symlink rejected");
-        }
+    if e.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) {
+        return SftpError::status_msg(FxpStatus::NoSuchFile, "symlink rejected");
     }
     SftpError::Io(e)
 }
@@ -1404,25 +1370,18 @@ fn apply_attrs(
         check_set_len(size, max_set_len)?;
         // Open with O_NOFOLLOW when jailed so we can't be lured into
         // truncating a file outside the jail through a planted symlink.
-        let mut opt = OpenOptions::new();
-        opt.write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            if jailed {
-                opt.custom_flags(nix::libc::O_NOFOLLOW);
-            }
+        OpenOptions {
+            write: true,
+            no_follow: jailed,
+            ..Default::default()
         }
-        let _ = jailed;
-        match opt.open(path) {
-            Ok(f) => f.set_len(size)?,
-            Err(e) => return Err(map_open_err(e)),
-        }
+        .open(path)
+        .map_err(map_open_err)?
+        .set_len(size)?;
     }
     #[cfg(unix)]
     {
         use nix::sys::stat::{FchmodatFlags, Mode, fchmodat};
-        use std::os::unix::fs::OpenOptionsExt;
         use std::os::unix::fs::PermissionsExt;
         if let Some(mode) = a.permissions {
             let masked = mask_mode(mode, allow_special_bits);
@@ -1432,10 +1391,12 @@ fn apply_attrs(
                 // (fchmod). If open fails (typically ELOOP on a planted
                 // symlink), refuse — falling back to a path-based chmod
                 // would defeat the safety.
-                let mut opt = OpenOptions::new();
-                opt.read(true);
-                opt.custom_flags(nix::libc::O_NOFOLLOW);
-                match opt.open(path) {
+                let options = OpenOptions {
+                    read: true,
+                    no_follow: true,
+                    ..Default::default()
+                };
+                match options.open(path) {
                     Ok(f) => f.set_permissions(fs::Permissions::from_mode(masked))?,
                     Err(e) => {
                         // ELOOP from O_NOFOLLOW means the final component
@@ -1443,8 +1404,7 @@ fn apply_attrs(
                         // else. `map_open_err` turns ELOOP into
                         // `FxpStatus::NoSuchFile` so a probe can't
                         // distinguish "absent" from "symlinked".
-                        let code = e.raw_os_error();
-                        if matches!(code, Some(40) | Some(62)) {
+                        if e.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) {
                             return Err(map_open_err(e));
                         }
                         // Otherwise: directories can't always be opened
@@ -1456,7 +1416,7 @@ fn apply_attrs(
                         // symlink between the two syscalls would retarget
                         // the chmod onto the symlink's victim. fchmodat
                         // collapses both into a single atomic check.
-                        let mode_bits = Mode::from_bits_truncate(masked as nix::libc::mode_t);
+                        let mode_bits = Mode::from_bits_truncate(masked as _);
                         fchmodat(
                             nix::fcntl::AT_FDCWD,
                             path,

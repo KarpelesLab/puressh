@@ -1,17 +1,17 @@
 //! Server-side glue for `streamlocal-forward@openssh.com` /
 //! `cancel-streamlocal-forward@openssh.com` and the matching
 //! `forwarded-streamlocal@openssh.com` channel-opens (OpenSSH extension; the
-//! Unix-socket analog of [`crate::forwarding::reverse`], the wire side of
+//! Unix-socket analog of `crate::forwarding::reverse`, the wire side of
 //! `ssh -R /path/to/remote.sock:...`).
 //!
-//! Implements [`DefaultStreamlocalForwardHandler`], the in-process backing
-//! for the [`crate::server::StreamlocalForwardHandler`] trait. The handler:
+//! With the `server` feature, `DefaultStreamlocalForwardHandler` implements
+//! the `crate::server::StreamlocalForwardHandler` trait. The handler:
 //!
 //! - On `bind`, opens a real [`std::os::unix::net::UnixListener`] at the
 //!   requested socket path.
 //! - Spawns one worker thread per binding. For each accepted Unix-socket
 //!   connection the worker calls
-//!   [`crate::server::StreamlocalForwardContext::open_forwarded_streamlocal`]
+//!   `crate::server::StreamlocalForwardContext::open_forwarded_streamlocal`
 //!   to ask the per-connection server loop to open a
 //!   `forwarded-streamlocal@openssh.com` channel back toward the client, then
 //!   splices the socket against the resulting [`ChannelStream`] in both

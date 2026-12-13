@@ -1,24 +1,24 @@
 //! Server-side glue for `x11-req` and the matching `x11` channel-opens
 //! (RFC 4254 §6.3, the wire side of `ssh -X` / `ssh -Y`).
 //!
-//! Implements [`DefaultX11ForwardHandler`], the in-process backing for
-//! the [`crate::server::X11ForwardHandler`] trait. The handler:
+//! With the `server` feature, `DefaultX11ForwardHandler` implements
+//! the `crate::server::X11ForwardHandler` trait. The handler:
 //!
 //! - On `setup`, picks the next free X display number `N` (starting at
 //!   `min_display`, default 10) by attempting to bind
 //!   `127.0.0.1:6000+N` and `[::1]:6000+N` (both, since `localhost` may
 //!   resolve to either). The display number is returned to the dispatcher
-//!   via [`crate::server::X11ForwardHandle::display_env`] as
+//!   via `crate::server::X11ForwardHandle::display_env` as
 //!   `"localhost:<N>.<screen>"`, which the dispatcher injects as the
 //!   `DISPLAY` env var on the session.
 //! - Spawns one accept-loop thread per setup. Each accepted TCP connection
 //!   has its cookie validated on a short-lived thread of its own (a bounded
 //!   number at a time), so a silent connection cannot hold up the others.
 //!   For each validated connection the worker calls
-//!   [`crate::server::X11ForwardContext::open_x11`] to ask the
+//!   `crate::server::X11ForwardContext::open_x11` to ask the
 //!   per-connection server loop to open an `x11` channel back toward the
 //!   client, then splices the local TCP stream against the resulting
-//!   [`crate::server::ChannelStream`] in both directions until either side
+//!   `crate::server::ChannelStream` in both directions until either side
 //!   hangs up.
 //! - On handle drop (i.e. session-channel close), signals the worker thread
 //!   to stop, joins it, and releases the listener.

@@ -22,7 +22,7 @@
 //!   without the size limits the transport applies. None of these produce an
 //!   error; they produce a connection that looks fine and is not.
 //!
-//! Ordinary users should use [`client`](crate::client), [`server`](crate::server)
+//! Ordinary users should use [`client`](crate::client), `server`
 //! (or their async/mio counterparts) and, for custom I/O, the sans-IO
 //! [`driver`](crate::driver) instead. Those APIs are the ones this crate keeps
 //! stable.

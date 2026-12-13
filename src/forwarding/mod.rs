@@ -1,55 +1,24 @@
-//! Port-forwarding building blocks used by `puressh::server` (and `client`
-//! in a follow-up commit).
+//! TCP, Unix socket, agent and X11 forwarding.
 //!
-//! Two channel types live here:
+//! Enable the `server` feature for the default handlers. TCP forwarding
+//! works on all supported platforms. The other handlers require Unix.
 //!
-//! - **`direct-tcpip`** (RFC 4254 §7.2): the client asks the server to
-//!   connect to a TCP destination and proxy bytes over the SSH channel.
-//!   This is what `ssh -L` opens. The server-side glue is
-//!   [`direct::DefaultDirectTcpipHandler`] plus the
-//!   [`crate::server::DirectTcpipHandler`] trait.
-//! - **`tcpip-forward`** + **`forwarded-tcpip`** (RFC 4254 §7.1, §7.2):
-//!   the inbound bookend of `ssh -R`. A client global-request asks the
-//!   server to bind a TCP listener; once bound, the server is meant to
-//!   open a `forwarded-tcpip` channel back to the client for each
-//!   accepted connection on that port. The bind/unbind half lives in
-//!   [`reverse::DefaultTcpipForwardHandler`] plus the
-//!   [`crate::server::TcpipForwardHandler`] trait; the back-channel
-//!   opens land in a follow-up commit alongside the matching
-//!   client-side multi-channel dispatcher.
-//! - **`auth-agent-req@openssh.com`** + **`auth-agent@openssh.com`**
-//!   (OpenSSH's ssh-agent forwarding, `ssh -A`): the client asks the
-//!   server to expose a Unix-domain socket inside the session env as
-//!   `SSH_AUTH_SOCK`. Each connection on that socket triggers an
-//!   `auth-agent@openssh.com` channel-open back toward the client, which
-//!   the client proxies to its own local agent. Server-side glue lives
-//!   in [`agent::DefaultAgentForwardHandler`] plus the
-//!   [`crate::server::AgentForwardHandler`] trait.
-//! - **`direct-streamlocal@openssh.com`** (OpenSSH extension): the
-//!   Unix-socket analog of `direct-tcpip`. The client asks the server to
-//!   connect to a Unix-domain socket and proxy bytes over the SSH channel
-//!   (what `ssh -L local:/remote.sock` opens). Server-side glue lives in
-//!   [`direct_streamlocal::DefaultDirectStreamlocalHandler`] plus the
-//!   [`crate::server::DirectStreamlocalHandler`] trait.
-//! - **`streamlocal-forward@openssh.com`** +
-//!   **`forwarded-streamlocal@openssh.com`** (OpenSSH extension): the
-//!   Unix-socket analog of `tcpip-forward` / `forwarded-tcpip`, the wire side
-//!   of `ssh -R /remote.sock:...`. A client global-request asks the server to
-//!   bind a Unix-domain listener; each accepted connection triggers a
-//!   `forwarded-streamlocal@openssh.com` channel-open back toward the client.
-//!   Server-side glue lives in
-//!   [`streamlocal::DefaultStreamlocalForwardHandler`] plus the
-//!   [`crate::server::StreamlocalForwardHandler`] trait; the client-side
-//!   splice helper is [`streamlocal::splice_to_unix_socket_callback`].
-//! - **`x11-req`** + **`x11`** (RFC 4254 §6.3, `ssh -X` / `ssh -Y`):
-//!   the client asks the server to set up an X display proxy. The
-//!   server binds `127.0.0.1:6000+N` for some free display number `N`
-//!   and injects `DISPLAY=localhost:N.<screen>` into the session env.
-//!   Each accepted TCP connection on that port triggers an `x11`
-//!   channel-open back toward the client, which the client proxies to
-//!   its own local `$DISPLAY`. Server-side glue lives in
-//!   [`x11::DefaultX11ForwardHandler`] plus the
-//!   [`crate::server::X11ForwardHandler`] trait.
+//! - **Local TCP** (`ssh -L`) opens a `direct-tcpip` channel. The server's
+//!   `direct::DefaultDirectTcpipHandler` connects to the destination.
+//! - **Remote TCP** (`ssh -R`) asks the server to bind a listener with
+//!   `tcpip-forward`. The `reverse::DefaultTcpipForwardHandler` opens a
+//!   `forwarded-tcpip` channel to the client for each connection.
+//! - **Local Unix socket** uses `direct-streamlocal@openssh.com` to
+//!   connect to a socket through `direct_streamlocal::DefaultDirectStreamlocalHandler`.
+//! - **Remote Unix socket** uses `streamlocal-forward@openssh.com` to
+//!   bind a socket through `streamlocal::DefaultStreamlocalForwardHandler`.
+//!   Each connection opens a `forwarded-streamlocal@openssh.com` channel.
+//! - **Agent forwarding** (`ssh -A`) asks `agent::DefaultAgentForwardHandler`
+//!   to set up `SSH_AUTH_SOCK` with `auth-agent-req@openssh.com`. Each
+//!   `auth-agent@openssh.com` channel connects to the client's agent.
+//! - **X11 forwarding** (`ssh -X` or `ssh -Y`) uses `x11-req` to set up
+//!   a display proxy through `x11::DefaultX11ForwardHandler`. Each `x11`
+//!   channel connects to the client's local display.
 
 #![cfg(feature = "std")]
 

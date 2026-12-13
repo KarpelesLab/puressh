@@ -36,7 +36,7 @@
 //! 1. **High-level clients and servers** plus the tooling around them:
 //!    - [`client`]   — blocking client (feature `client`); [`shared`] adds the
 //!      concurrent multi-channel [`SharedClient`](shared::SharedClient).
-//!    - [`server`]   — blocking server (feature `server`).
+//!    - `server` — blocking server (enable the `server` feature).
 //!    - `client_async` / `server_async` — runtime-agnostic async frontends
 //!      (feature `async`, native tokio entry points with `tokio`);
 //!      `client_mio` — readiness/non-blocking frontend (feature `mio`).
@@ -47,7 +47,7 @@
 //!      the user-facing halves of userauth ([`Authenticator`](auth::Authenticator),
 //!      [`ClientCredential`](auth::ClientCredential), …).
 //! 2. **Sans-IO drivers** — [`driver`]: [`ClientDriver`](driver::ClientDriver) /
-//!    [`ServerDriver`](driver::ServerDriver) state machines for callers that
+//!    `ServerDriver` state machines for callers that
 //!    bring their own I/O and clock (features `client` / `server`).
 //! 3. **C ABI** — `ffi` (feature `ffi`).
 //!
@@ -68,14 +68,13 @@
 //! events (`poll_event`), and ticks timers (`handle_timeout`), with the caller
 //! supplying the I/O and the clock.
 //!
-//! Two frontends drive that one core, sharing all protocol logic:
+//! All frontends drive the same core.
 //!
-//! - the blocking [`Client`](client::Client) / [`Server`](server::Server)
-//!   (default), which pump the driver over `std::net` sockets and threads;
-//! - the async `AsyncClient` (feature `async`), which pumps the same
-//!   `ClientDriver` over any `futures_io::AsyncRead` + `AsyncWrite` transport
-//!   (tokio via compat, smol, async-std, …) with no runtime dependency of its
-//!   own.
+//! - The blocking [`Client`](client::Client) is enabled by default.
+//!   Enable `server` for the blocking `server::Server`.
+//! - The `async` feature adds `AsyncClient` over `futures_io::AsyncRead`
+//!   and `AsyncWrite`. Enable `server` as well for `AsyncServerConnection`.
+//! - The `mio` feature adds `MioClient` for readiness-based event loops.
 //!
 //! [`purecrypto`]: https://crates.io/crates/purecrypto
 
@@ -174,7 +173,7 @@ pub mod expand;
 #[cfg(all(any(unix, all(windows, feature = "win-ipc")), feature = "client"))]
 pub mod mux;
 
-/// Shared multi-channel client support used by the mux and C ABI layers.
+// Shared multi-channel client support used by the mux and C ABI layers.
 #[cfg(feature = "multichannel")]
 pub mod shared;
 

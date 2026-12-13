@@ -19,7 +19,8 @@
 //!
 //! This makes the same core reusable from a blocking frontend (the existing
 //! [`crate::client::Client`]) and an async one, with no duplicated protocol
-//! logic. See [`client::ClientDriver`] and [`server::ServerDriver`].
+//! logic. See [`client::ClientDriver`] and, with the `server` feature,
+//! `server::ServerDriver`.
 
 #[cfg(feature = "client")]
 pub mod client;

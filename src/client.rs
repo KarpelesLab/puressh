@@ -779,7 +779,7 @@ pub struct ForwardedTcpipOrigin {
 /// incoming channel. When it returns (or the stream drops), the channel is
 /// torn down by the serve loop. Implementations typically spawn their own
 /// thread or splice the stream against a local TCP destination — see
-/// [`crate::forwarding::reverse`] for the server-side counterpart.
+/// `crate::forwarding::reverse` for the server-side counterpart.
 pub type ForwardedTcpipCallback =
     dyn Fn(ForwardedTcpipOrigin, ChannelStream) + Send + Sync + 'static;
 
@@ -1845,7 +1845,7 @@ impl Client {
     ///
     /// `auth_protocol` is typically `"MIT-MAGIC-COOKIE-1"`; `auth_cookie`
     /// is the matching cookie as a hex string. The server forwards both
-    /// verbatim into [`crate::server::X11ForwardHandler::setup`] — cookie
+    /// verbatim into `crate::server::X11ForwardHandler::setup` — cookie
     /// substitution at the X-protocol level is the responsibility of the
     /// `on_x11` handler. `screen` is the X screen number (0 in nearly all
     /// uses). Pass `None` to clear the toggle.
@@ -2514,7 +2514,7 @@ impl Client {
     /// Upload one or more local sources to a remote destination via SCP.
     ///
     /// Issues `scp -t [-r] [-p] -- <quoted dest>` on the peer (a remote
-    /// `scp` binary, or our own `sshd`'s in-process [`crate::server::ExecStreamHandler`]
+    /// `scp` binary, or our own `sshd`'s in-process `crate::server::ExecStreamHandler`
     /// reading the SCP protocol). For each source we then drive
     /// [`crate::scp::Sender::send_path`] over the channel.
     ///

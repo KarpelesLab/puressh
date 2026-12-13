@@ -1,5 +1,5 @@
 //! Cross-cutting bidirectional channel adapter used by server-side
-//! [`crate::server::SubsystemHandler`] / [`crate::server::DirectTcpipHandler`]
+//! `crate::server::SubsystemHandler` / `crate::server::DirectTcpipHandler`
 //! plumbing AND by the client-side multi-channel event loop
 //! ([`crate::client::Client::serve`]).
 //!

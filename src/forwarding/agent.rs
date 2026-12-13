@@ -2,8 +2,8 @@
 //! `auth-agent@openssh.com` channel-opens (OpenSSH's ssh-agent forwarding
 //! protocol, the wire side of `ssh -A`).
 //!
-//! Implements [`DefaultAgentForwardHandler`], the in-process backing for
-//! the [`crate::server::AgentForwardHandler`] trait. The handler:
+//! With the `server` feature, `DefaultAgentForwardHandler` implements
+//! the `crate::server::AgentForwardHandler` trait. The handler:
 //!
 //! - On `setup`, picks a fresh per-session path under `$XDG_RUNTIME_DIR`
 //!   (falling back to `/tmp`) and creates a Unix-domain `SOCK_STREAM`
@@ -11,10 +11,10 @@
 //!   which injects it as `SSH_AUTH_SOCK` in the session's env.
 //! - Spawns one accept-loop thread per setup. For each accepted Unix
 //!   socket connection the worker calls
-//!   [`crate::server::AgentForwardContext::open_auth_agent`] to ask the
+//!   `crate::server::AgentForwardContext::open_auth_agent` to ask the
 //!   per-connection server loop to open an `auth-agent@openssh.com` channel
 //!   back toward the client, then splices the local socket against the
-//!   resulting [`crate::server::ChannelStream`] in both directions until
+//!   resulting `crate::server::ChannelStream` in both directions until
 //!   either side hangs up.
 //! - On handle drop (i.e. session-channel close), signals the worker thread
 //!   to stop, joins it, and unlinks the socket on disk.

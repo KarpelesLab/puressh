@@ -46,6 +46,8 @@ struct Peer {
     half_close: bool,
     disconnect: bool,
     closed: bool,
+    #[cfg(feature = "mio")]
+    probes: usize,
 }
 
 impl Peer {
@@ -68,6 +70,8 @@ impl Peer {
             half_close: false,
             disconnect: false,
             closed: false,
+            #[cfg(feature = "mio")]
+            probes: 0,
         }
     }
 
@@ -140,6 +144,11 @@ impl Peer {
                 }
             }
             ChannelEvent::Eof { channel } if !self.closed => self.finish(channel),
+            #[cfg(feature = "mio")]
+            ChannelEvent::GlobalRequest {
+                request: puressh::hazmat::channel::GlobalRequest::Keepalive,
+                want_reply: true,
+            } => self.probes += 1,
             _ => {}
         }
     }
@@ -316,6 +325,7 @@ mod mio {
 
     fn authenticated() -> MioClient<Peer> {
         let mut client = MioClient::new(Peer::new(), "fixture", 22, Config::insecure()).unwrap();
+        assert!(client.next_timeout().is_none());
         client.pump_writable().unwrap();
         for _ in 0..30 {
             client.pump_readable().unwrap();
@@ -330,6 +340,41 @@ mod mio {
             }
         }
         panic!("authentication did not finish")
+    }
+
+    #[test]
+    fn keepalive_runs_without_socket_readiness() {
+        let mut client = authenticated();
+        let rekey = client.next_timeout().unwrap();
+        let interval = Duration::from_secs(5);
+        client.set_keepalive(interval, 1);
+        let first = client.next_timeout().unwrap();
+        assert!(first < rekey);
+        client
+            .handle_timeout(first - Duration::from_millis(1))
+            .unwrap();
+        assert_eq!(client.get_ref().probes, 0);
+        assert_eq!(client.next_timeout(), Some(first));
+        client.handle_timeout(first).unwrap();
+        assert_eq!(client.get_ref().probes, 1);
+        assert_eq!(client.next_timeout(), Some(first + interval));
+        assert!(client.handle_timeout(first + interval).is_err());
+    }
+
+    #[test]
+    fn earlier_rekey_deadline_starts_exchange_on_idle_connection() {
+        let mut client = authenticated();
+        let initial = client.next_timeout().unwrap();
+        let mut policy = puressh::driver::RekeyPolicy::default();
+        policy.max_duration = Duration::from_secs(60);
+        client.set_rekey_policy(policy);
+        client.set_keepalive(Duration::from_secs(90), 3);
+        let rekey = client.next_timeout().unwrap();
+        assert!(rekey < initial);
+        client.handle_timeout(rekey).unwrap();
+        assert!(client.get_ref().driver.is_kexing());
+        assert_eq!(client.get_ref().probes, 0);
+        assert!(client.next_timeout().is_none());
     }
 
     #[test]
@@ -358,6 +403,7 @@ mod mio {
             assert!(matches!(client.poll_event(), Some(MioEvent::ExecClosed)));
             if disconnect {
                 assert!(matches!(client.poll_event(), Some(MioEvent::Disconnected)));
+                assert!(client.next_timeout().is_none());
                 client.pump_readable().unwrap();
                 client.pump_writable().unwrap();
             }

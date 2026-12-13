@@ -2,7 +2,7 @@
 //!
 //! [`MioClient`] drives the same sans-IO [`ClientDriver`] as the blocking
 //! [`Client`](crate::client::Client) and the async
-//! [`AsyncClient`](crate::client_async::AsyncClient), but in the
+//! `AsyncClient`, but in the
 //! *readiness / non-blocking* style that suits a `mio`-driven event loop:
 //! there is no `async`/`await` and no blocking. The caller owns the `Poll`,
 //! registers the stream, and calls [`pump_readable`](MioClient::pump_readable) /
@@ -21,11 +21,15 @@
 //! poll.registry().register(&mut sock, TOK, Interest::READABLE | Interest::WRITABLE)?;
 //! let mut client = MioClient::new(sock, "host", 22, Config::insecure())?;
 //! loop {
-//!     poll.poll(&mut events, None)?; // or a timeout derived from client.next_timeout()
+//!     let timeout = client.next_timeout()
+//!         .map(|deadline| deadline.saturating_duration_since(Instant::now()));
+//!     poll.poll(&mut events, timeout)?;
 //!     for ev in &events {
 //!         if ev.is_writable() { client.pump_writable()?; }
 //!         if ev.is_readable() { client.pump_readable()?; }
 //!     }
+//!     // Also advance timers if poll returned without any I/O events.
+//!     client.handle_timeout(Instant::now())?;
 //!     while let Some(e) = client.poll_event() {
 //!         match e {
 //!             MioEvent::HandshakeComplete => client.authenticate_password("alice", "pw")?,
@@ -36,7 +40,8 @@
 //!         }
 //!     }
 //!     // Re-register for WRITABLE only while there is buffered output:
-//!     reregister(&mut sock, client.wants_write());
+//!     let writable = client.wants_write();
+//!     reregister(client.get_mut(), writable);
 //! }
 //! ```
 
@@ -49,7 +54,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::io::{ErrorKind, Read, Write};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::auth::{ClientAuth, ClientCredential, ClientStep};
 use crate::channel::{
@@ -59,7 +64,7 @@ use crate::client::{
     AlgoOverrides, Config, HOST_KEY_MISMATCH_DISABLED, auth_packet_blocked_after_mismatch,
     filter_credentials_after_mismatch, host_key_verifier_factory, unsolicited_reply,
 };
-use crate::driver::{ClientDriver, Event};
+use crate::driver::{ClientDriver, Event, RekeyPolicy};
 use crate::error::{Error, Result};
 use crate::hostkey::HostKey;
 
@@ -228,10 +233,36 @@ impl<S: Read + Write> MioClient<S> {
         self.out_pos < self.outbuf.len()
     }
 
-    /// Hint for the next timer deadline (re-key / keepalive), if any. Pass the
-    /// remaining duration to `Poll::poll` so timers fire on schedule.
+    /// Send a keepalive probe after `interval` of inbound silence once
+    /// authenticated. A zero interval disables probes. The client reports a
+    /// timeout after `count_max` unanswered probes (minimum one).
+    pub fn set_keepalive(&mut self, interval: Duration, count_max: u32) {
+        self.driver.set_keepalive(interval, count_max);
+    }
+
+    /// Set the time, data and packet limits for automatic re-keying.
+    pub fn set_rekey_policy(&mut self, policy: RekeyPolicy) {
+        self.driver.set_rekey_policy(policy);
+    }
+
+    /// Return the earliest re-key or keepalive deadline. Pass the remaining
+    /// duration to `Poll::poll` and call [`handle_timeout`](Self::handle_timeout)
+    /// after processing readiness events, even if the event list was empty.
     pub fn next_timeout(&self) -> Option<Instant> {
-        self.driver.next_timeout()
+        match self.phase {
+            Phase::Done | Phase::Failed => None,
+            _ => self.driver.next_timeout(),
+        }
+    }
+
+    /// Advance any due timers and try to flush the resulting packets. If a
+    /// write would block, [`wants_write`](Self::wants_write) becomes true.
+    pub fn handle_timeout(&mut self, now: Instant) -> Result<()> {
+        if self.next_timeout().is_some_and(|deadline| deadline <= now) {
+            self.driver.handle_timeout(now)?;
+            self.flush()?;
+        }
+        Ok(())
     }
 
     /// Pull the next high-level [`MioEvent`], if one is queued.
@@ -316,7 +347,6 @@ impl<S: Read + Write> MioClient<S> {
         if matches!(self.phase, Phase::Done) {
             return Ok(());
         }
-        self.driver.handle_timeout(Instant::now())?;
         let mut tmp = [0u8; READ_CHUNK];
         loop {
             match self.stream.read(&mut tmp) {
@@ -338,6 +368,8 @@ impl<S: Read + Write> MioClient<S> {
             }
         }
         self.process_driver_events()?;
+        // A response arriving on the deadline counts as activity.
+        self.driver.handle_timeout(Instant::now())?;
         self.flush()
     }
 

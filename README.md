@@ -224,8 +224,11 @@ for callers who would rather not wire up the compat shim themselves:
 - **`mio`** — `MioClient` is a readiness/non-blocking client for a `mio`-style
   `Poll` loop: `pump_readable()` / `pump_writable()` advance the connection on
   the matching readiness (WouldBlock = not ready) and `poll_event()` surfaces
-  `MioEvent`s. It is generic over `std::io::Read + Write`, so the library takes
-  no dependency on `mio` itself.
+  `MioEvent`s. Use `next_timeout()` to set the poll deadline and call
+  `handle_timeout(Instant::now())` after processing events, even when the
+  poll returns no events. This drives re-keying and any probes configured
+  with `set_keepalive()`. The client accepts any `std::io::Read + Write`
+  stream and has no dependency on `mio` itself.
 
 Every frontend — blocking, `futures`, tokio, and mio — drives the same sans-I/O
 `ClientDriver` / `ServerDriver`, so the handshake, auth, and channel logic is

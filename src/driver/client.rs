@@ -161,12 +161,13 @@ impl ClientDriver {
         self.rekey_policy = policy;
     }
 
-    /// Enable connection keepalive: after `interval` of inbound silence,
+    /// Enable connection keepalive after authentication. After `interval` of inbound silence,
     /// [`handle_timeout`](Self::handle_timeout) emits a `keepalive@openssh.com`
     /// global request, failing the connection after `count_max` unanswered
-    /// probes. Mirrors `ServerAliveInterval` / `ServerAliveCountMax`.
+    /// probes. A zero interval disables probes. The minimum probe count is one.
     pub fn set_keepalive(&mut self, interval: Duration, count_max: u32) {
-        self.keepalive = Some((interval, count_max));
+        self.keepalive = (!interval.is_zero()).then_some((interval, count_max.max(1)));
+        self.missed_keepalives = 0;
     }
 
     /// Emit the local version line and the initial KEXINIT. `now` seeds the
@@ -367,13 +368,10 @@ impl ClientDriver {
     /// Drive re-key and keepalive timers. The frontend calls this on its tick.
     /// Returns `Err` if keepalive has gone unanswered past `count_max`.
     pub fn handle_timeout(&mut self, now: Instant) -> Result<()> {
-        if self.runner.is_kexing() {
+        if !self.authenticated || self.runner.is_kexing() {
             return Ok(());
         }
-        // As OpenSSH, the volume / time limits only re-key once the user
-        // is authenticated.
-        if self.authenticated
-            && let Some(last) = self.last_kex
+        if let Some(last) = self.last_kex
             && self.rekey_policy.should_rekey(&self.codec, last, now)
         {
             self.initiate_rekey()?;
@@ -394,11 +392,26 @@ impl ClientDriver {
     }
 
     /// When the frontend should next call [`handle_timeout`](Self::handle_timeout).
-    /// Driven by the keepalive interval; re-key timing is checked
-    /// opportunistically on each tick.
+    /// The earlier of the keepalive and re-key deadlines. This can be in
+    /// the past when a byte or packet limit already requires a re-key.
     pub fn next_timeout(&self) -> Option<Instant> {
-        self.keepalive
-            .map(|(interval, _)| self.last_activity + interval)
+        if !self.authenticated || self.runner.is_kexing() {
+            return None;
+        }
+        let keepalive = self
+            .keepalive
+            .and_then(|(interval, _)| self.last_activity.checked_add(interval));
+        let rekey = self.last_kex.and_then(|last| {
+            // Check the volume limits with zero elapsed time. The caller
+            // supplies the clock, so use the start of this key epoch to
+            // signal an already-due exchange.
+            if self.rekey_policy.should_rekey(&self.codec, last, last) {
+                Some(last)
+            } else {
+                last.checked_add(self.rekey_policy.max_duration)
+            }
+        });
+        keepalive.into_iter().chain(rekey).min()
     }
 
     // --- internal routing ---

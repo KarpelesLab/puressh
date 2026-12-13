@@ -138,6 +138,7 @@ type Unused = Option<unsafe extern "C" fn()>;
 /// are typed.
 #[cfg_attr(not(windows), repr(C))]
 #[cfg_attr(windows, repr(C, packed))]
+#[derive(Clone, Copy)]
 struct FunctionList {
     version: CkVersion,
     initialize: Option<unsafe extern "C" fn(*mut c_void) -> CkRv>,
@@ -243,7 +244,9 @@ struct Slot {
 
 /// A loaded, initialised module and its sessions.
 struct Module {
-    f: *const FunctionList,
+    // A private copy with callable pointers. The module stays loaded until
+    // after finalization, and the slots lock serializes calls across threads.
+    f: FunctionList,
     /// `C_Initialize` succeeded: `C_Finalize` on drop.
     initialized: bool,
     slots: Mutex<Vec<Slot>>,
@@ -252,27 +255,12 @@ struct Module {
     _lib: dlsym::Library,
 }
 
-// SAFETY: every call into the module goes through `slots`' lock, so the
-// (non-thread-safe, `C_Initialize(NULL)`) module is used by one thread at a
-// time; the function table is immutable.
-unsafe impl Send for Module {}
-// SAFETY: as above.
-unsafe impl Sync for Module {}
-
-impl Module {
-    fn f(&self) -> &FunctionList {
-        // SAFETY: the table the module returned, valid until `C_Finalize`
-        // in `Drop`.
-        unsafe { &*self.f }
-    }
-}
-
 impl Drop for Module {
     fn drop(&mut self) {
         if !self.initialized {
             return;
         }
-        if let Some(finalize) = self.f().finalize {
+        if let Some(finalize) = self.f.finalize {
             // SAFETY: the module is initialised and no other reference
             // to it remains.
             unsafe { finalize(core::ptr::null_mut()) };
@@ -406,7 +394,7 @@ impl Pkcs11Key {
             parameter: core::ptr::null_mut(),
             parameter_len: 0,
         };
-        let sign_init = func(m.f().sign_init, "C_SignInit")?;
+        let sign_init = func(m.f.sign_init, "C_SignInit")?;
         // SAFETY: a live session and object; `mech` outlives the call.
         call("C_SignInit", unsafe {
             sign_init(slot.session, &mut mech, obj)
@@ -414,7 +402,7 @@ impl Pkcs11Key {
         if !did_login && bool_attribute(m, slot.session, obj, CKA_ALWAYS_AUTHENTICATE) {
             login(m, slot, CKU_CONTEXT_SPECIFIC, None)?;
         }
-        let sign = func(m.f().sign, "C_Sign")?;
+        let sign = func(m.f.sign, "C_Sign")?;
         let mut out = alloc::vec![0u8; max];
         let mut len = max as CkUlong;
         // SAFETY: `input` and `out` are valid for their lengths.
@@ -535,9 +523,9 @@ fn find_one(
     session: CkUlong,
     filter: &mut [CkAttribute],
 ) -> core::result::Result<Option<CkUlong>, Pkcs11Error> {
-    let init = func(m.f().find_objects_init, "C_FindObjectsInit")?;
-    let find = func(m.f().find_objects, "C_FindObjects")?;
-    let fin = func(m.f().find_objects_final, "C_FindObjectsFinal")?;
+    let init = func(m.f.find_objects_init, "C_FindObjectsInit")?;
+    let find = func(m.f.find_objects, "C_FindObjects")?;
+    let fin = func(m.f.find_objects_final, "C_FindObjectsFinal")?;
     // SAFETY: the attributes point at live values.
     call("C_FindObjectsInit", unsafe {
         init(session, filter.as_mut_ptr(), filter.len() as CkUlong)
@@ -557,9 +545,9 @@ fn find_all(
     session: CkUlong,
     filter: &mut [CkAttribute],
 ) -> core::result::Result<Vec<CkUlong>, Pkcs11Error> {
-    let init = func(m.f().find_objects_init, "C_FindObjectsInit")?;
-    let find = func(m.f().find_objects, "C_FindObjects")?;
-    let fin = func(m.f().find_objects_final, "C_FindObjectsFinal")?;
+    let init = func(m.f.find_objects_init, "C_FindObjectsInit")?;
+    let find = func(m.f.find_objects, "C_FindObjects")?;
+    let fin = func(m.f.find_objects_final, "C_FindObjectsFinal")?;
     // SAFETY: the attributes point at live values.
     call("C_FindObjectsInit", unsafe {
         init(session, filter.as_mut_ptr(), filter.len() as CkUlong)
@@ -596,7 +584,7 @@ fn attributes(
     obj: CkUlong,
     kinds: &[CkUlong],
 ) -> core::result::Result<Vec<Option<Vec<u8>>>, Pkcs11Error> {
-    let get = func(m.f().get_attribute_value, "C_GetAttributeValue")?;
+    let get = func(m.f.get_attribute_value, "C_GetAttributeValue")?;
     let mut attrs: Vec<CkAttribute> = kinds
         .iter()
         .map(|&kind| CkAttribute {
@@ -648,7 +636,7 @@ fn attributes(
 
 /// A scalar attribute of `obj` (`CK_ULONG`).
 fn ulong_attribute(m: &Module, session: CkUlong, obj: CkUlong, kind: CkUlong) -> Option<CkUlong> {
-    let get = m.f().get_attribute_value?;
+    let get = m.f.get_attribute_value?;
     let mut v: CkUlong = 0;
     let mut a = attr(kind, &mut v);
     // SAFETY: `a` points at `v`.
@@ -657,7 +645,7 @@ fn ulong_attribute(m: &Module, session: CkUlong, obj: CkUlong, kind: CkUlong) ->
 
 /// A boolean attribute of `obj`, false when unreadable.
 fn bool_attribute(m: &Module, session: CkUlong, obj: CkUlong, kind: CkUlong) -> bool {
-    let Some(get) = m.f().get_attribute_value else {
+    let Some(get) = m.f.get_attribute_value else {
         return false;
     };
     let mut v: c_uchar = 0;
@@ -674,7 +662,7 @@ fn login(
     user: CkUlong,
     pin: Option<&str>,
 ) -> core::result::Result<(), Pkcs11Error> {
-    let login = func(m.f().login, "C_Login")?;
+    let login = func(m.f.login, "C_Login")?;
     let asked;
     let pin: Option<&str> = if slot.flags & CKF_PROTECTED_AUTHENTICATION_PATH != 0 {
         // The reader's keypad.
@@ -815,7 +803,7 @@ pub fn load(
             // OpenSSH fails early without a way to log in.
             return Err(Pkcs11Error::PinRequired.into());
         }
-        let open_session = func(m.f().open_session, "C_OpenSession")?;
+        let open_session = func(m.f.open_session, "C_OpenSession")?;
         let mut session: CkUlong = 0;
         // SAFETY: a slot of this module; no callback.
         call("C_OpenSession", unsafe {
@@ -832,7 +820,7 @@ pub fn load(
             && let Some(p) = pin
             && let Err(e) = login(m, slot, CKU_USER, Some(p))
         {
-            if let Some(close) = m.f().close_session {
+            if let Some(close) = m.f.close_session {
                 // SAFETY: the session just opened.
                 unsafe { close(session) };
             }
@@ -940,6 +928,42 @@ fn open(path: &str, prompt: Option<Arc<dyn PinPrompt>>) -> Result<Arc<Module>> {
         ))
         .into());
     }
+    // SAFETY: a successful C_GetFunctionList returns a static CK_FUNCTION_LIST.
+    // Never modify the provider's copy.
+    let mut f = unsafe { *f };
+    // Only C_GetFunctionList itself came from Library::get. FullRust needs a
+    // trampoline for each function returned by the provider as well. Wrap
+    // once at load time, preserving null entries for optional functions.
+    macro_rules! wrap_functions {
+        ($($field:ident),* $(,)?) => {$(
+            if let Some(raw) = f.$field {
+                // SAFETY: the table declares each function's Cryptoki ABI.
+                // Module owns the library for every use of these pointers.
+                let symbol = unsafe { lib.wrap(raw) }
+                    .map_err(|e| Pkcs11Error::Provider(alloc::format!(
+                        "cannot wrap {} for {path}: {e}", stringify!($field)
+                    )))?;
+                // SAFETY: the detached pointer stays in the same Module.
+                f.$field = Some(unsafe { symbol.into_inner() });
+            }
+        )*};
+    }
+    wrap_functions!(
+        initialize,
+        finalize,
+        get_info,
+        get_slot_list,
+        get_token_info,
+        open_session,
+        close_session,
+        login,
+        get_attribute_value,
+        find_objects_init,
+        find_objects,
+        find_objects_final,
+        sign_init,
+        sign,
+    );
     // Finalized on drop from here on.
     let mut module = Module {
         f,
@@ -948,7 +972,7 @@ fn open(path: &str, prompt: Option<Arc<dyn PinPrompt>>) -> Result<Arc<Module>> {
         prompt,
         _lib: lib,
     };
-    let initialize = func(module.f().initialize, "C_Initialize")?;
+    let initialize = func(module.f.initialize, "C_Initialize")?;
     // SAFETY: no arguments: the module's default locking.
     let rv = unsafe { initialize(core::ptr::null_mut()) };
     if rv != CKR_OK {
@@ -958,8 +982,8 @@ fn open(path: &str, prompt: Option<Arc<dyn PinPrompt>>) -> Result<Arc<Module>> {
         .into());
     }
     module.initialized = true;
-    let get_slot_list = func(module.f().get_slot_list, "C_GetSlotList")?;
-    let get_token_info = func(module.f().get_token_info, "C_GetTokenInfo")?;
+    let get_slot_list = func(module.f.get_slot_list, "C_GetSlotList")?;
+    let get_token_info = func(module.f.get_token_info, "C_GetTokenInfo")?;
     let mut n: CkUlong = 0;
     // SAFETY: a null list asks for the count of slots with a token.
     call("C_GetSlotList", unsafe {

@@ -231,7 +231,7 @@ const STREAM_STDERR_CAP: usize = 1024 * 1024;
 /// as it is queued, so a peer that streams data while withholding its own
 /// `WINDOW_ADJUST` would otherwise grow that buffer without limit; past the
 /// cap the write fails instead.
-const STREAM_WRITE_WAIT_READ_CAP: usize = 16 * 1024 * 1024;
+pub(crate) const STREAM_WRITE_WAIT_READ_CAP: usize = 16 * 1024 * 1024;
 /// Read timeout the serve loop installs on the socket while it has at least
 /// one live channel runtime to drain. Reverts to blocking when idle.
 const SERVE_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -1967,7 +1967,8 @@ impl Client {
     }
 
     /// Run a remote command, draining stdout/stderr and capturing the exit
-    /// status (or signal). Returns once the server has closed the channel.
+    /// status (or signal). Closes stdin as soon as the command is accepted.
+    /// Returns once the server has closed the channel.
     pub fn exec(&mut self, command: &str) -> Result<ExecOutput> {
         let (local_id, open_payload) = self.conn.open(ChannelOpen::Session)?;
         self.write_payload(&open_payload)?;
@@ -2022,29 +2023,55 @@ impl Client {
             }
         }
 
+        self.run_session_io(local_id, &[], false)
+    }
+
+    /// Send the input for a one-shot session, close stdin and collect its
+    /// response. A channel can carry output before we finish writing, so
+    /// process the same events while waiting for window credit as after EOF.
+    fn run_session_io(
+        &mut self,
+        local_id: u32,
+        mut stdin: &[u8],
+        stdout_only: bool,
+    ) -> Result<ExecOutput> {
         let mut out = ExecOutput {
             stdout: Vec::new(),
             stderr: Vec::new(),
             exit_status: None,
             exit_signal: None,
         };
-        let mut local_eof_sent = false;
-        let mut local_close_sent = false;
-        let mut remote_close_seen = false;
+        let mut eof_sent = false;
+        let mut input_steps = 0;
+        loop {
+            if !stdin.is_empty() {
+                input_steps += 1;
+                if input_steps > MAX_EXEC_ITER {
+                    return Err(Error::Protocol(
+                        "session: stdin drain loop did not converge",
+                    ));
+                }
+                let (payload, taken) = self.conn.send_data(local_id, stdin)?;
+                if taken > 0 {
+                    self.write_payload(&payload)?;
+                    stdin = &stdin[taken..];
+                    continue;
+                }
+                // No send window. Process an incoming packet below.
+            } else if !eof_sent {
+                let eof = self.conn.send_eof(local_id)?;
+                self.write_payload(&eof)?;
+                eof_sent = true;
+            }
 
-        // Runs until the channel closes: a long-running command may send any
-        // number of packets (MAX_EXEC_OUTPUT bounds what is kept).
-        while !(remote_close_seen && local_close_sent) {
             let payload = self.read_one_packet()?;
-            let ev = self.conn.on_packet(&payload)?;
-            match ev {
+            match self.conn.on_packet(&payload)? {
                 ChannelEvent::Data { channel, data } if channel == local_id => {
                     if out.stdout.len() + out.stderr.len() + data.len() > MAX_EXEC_OUTPUT {
-                        return Err(Error::Protocol("exec output too large"));
+                        return Err(Error::Protocol("session output too large"));
                     }
-                    let n = data.len() as u32;
                     out.stdout.extend_from_slice(&data);
-                    if let Some(adj) = self.conn.replenish_window(local_id, n)? {
+                    if let Some(adj) = self.conn.replenish_window(channel, data.len() as u32)? {
                         self.write_payload(&adj)?;
                     }
                 }
@@ -2053,16 +2080,19 @@ impl Client {
                     code,
                     data,
                 } if channel == local_id => {
-                    if out.stdout.len() + out.stderr.len() + data.len() > MAX_EXEC_OUTPUT {
-                        return Err(Error::Protocol("exec output too large"));
+                    // subsystem_once exposes only regular data, but extended
+                    // data still consumes the same receive window.
+                    if !stdout_only {
+                        if out.stdout.len() + out.stderr.len() + data.len() > MAX_EXEC_OUTPUT {
+                            return Err(Error::Protocol("session output too large"));
+                        }
+                        if code == SSH_EXTENDED_DATA_STDERR {
+                            out.stderr.extend_from_slice(&data);
+                        } else {
+                            out.stdout.extend_from_slice(&data);
+                        }
                     }
-                    let n = data.len() as u32;
-                    if code == SSH_EXTENDED_DATA_STDERR {
-                        out.stderr.extend_from_slice(&data);
-                    } else {
-                        out.stdout.extend_from_slice(&data);
-                    }
-                    if let Some(adj) = self.conn.replenish_window(local_id, n)? {
+                    if let Some(adj) = self.conn.replenish_window(channel, data.len() as u32)? {
                         self.write_payload(&adj)?;
                     }
                 }
@@ -2081,25 +2111,19 @@ impl Client {
                         self.write_payload(&p)?;
                     }
                 }
-                ChannelEvent::Eof { channel } if channel == local_id && !local_eof_sent => {
-                    let p = self.conn.send_eof(local_id)?;
-                    self.write_payload(&p)?;
-                    local_eof_sent = true;
-                }
                 ChannelEvent::Close { channel } if channel == local_id => {
-                    remote_close_seen = true;
-                    if !local_close_sent {
-                        let p = self.conn.send_close(local_id)?;
-                        self.write_payload(&p)?;
-                        local_close_sent = true;
+                    let close = self.conn.send_close(channel)?;
+                    self.write_payload(&close)?;
+                    if !stdin.is_empty() {
+                        return Err(Error::Protocol("peer closed channel before stdin drain"));
                     }
+                    return Ok(out);
                 }
-                ChannelEvent::WindowAdjust { .. } => {}
+                // EOF ends the peer's output only. It may still be reading
+                // our input and sending window adjustments or exit status.
                 other => self.handle_unsolicited(&other)?,
             }
         }
-
-        Ok(out)
     }
 
     /// Open an interactive `"shell"` session with an allocated PTY, push
@@ -2166,111 +2190,7 @@ impl Client {
         self.write_payload(&shell_req)?;
         self.await_request_reply(local_id, "shell")?;
 
-        // Push stdin (if any), then EOF.
-        if !stdin.is_empty() {
-            let mut off = 0usize;
-            iter_guard = 0;
-            while off < stdin.len() {
-                iter_guard += 1;
-                if iter_guard > MAX_EXEC_ITER {
-                    return Err(Error::Protocol("shell: stdin drain loop did not converge"));
-                }
-                let (payload, taken) = self.conn.send_data(local_id, &stdin[off..])?;
-                if taken == 0 {
-                    // Window full — read until we get a WINDOW_ADJUST.
-                    let pkt = self.read_one_packet()?;
-                    match self.conn.on_packet(&pkt)? {
-                        ChannelEvent::WindowAdjust { channel, .. } if channel == local_id => {}
-                        ChannelEvent::Close { channel } if channel == local_id => {
-                            return Err(Error::Protocol(
-                                "shell: peer closed channel before stdin drain",
-                            ));
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-                self.write_payload(&payload)?;
-                off += taken;
-            }
-        }
-        let eof = self.conn.send_eof(local_id)?;
-        self.write_payload(&eof)?;
-
-        // Drain until both sides have CLOSEd.
-        let mut out = ExecOutput {
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-            exit_status: None,
-            exit_signal: None,
-        };
-        let mut local_close_sent = false;
-        let mut remote_close_seen = false;
-
-        // Runs until the channel closes: a long-running command may send any
-        // number of packets (MAX_EXEC_OUTPUT bounds what is kept).
-        while !(remote_close_seen && local_close_sent) {
-            let payload = self.read_one_packet()?;
-            let ev = self.conn.on_packet(&payload)?;
-            match ev {
-                ChannelEvent::Data { channel, data } if channel == local_id => {
-                    if out.stdout.len() + out.stderr.len() + data.len() > MAX_EXEC_OUTPUT {
-                        return Err(Error::Protocol("shell output too large"));
-                    }
-                    let n = data.len() as u32;
-                    out.stdout.extend_from_slice(&data);
-                    if let Some(adj) = self.conn.replenish_window(local_id, n)? {
-                        self.write_payload(&adj)?;
-                    }
-                }
-                ChannelEvent::ExtendedData {
-                    channel,
-                    code,
-                    data,
-                } if channel == local_id => {
-                    if out.stdout.len() + out.stderr.len() + data.len() > MAX_EXEC_OUTPUT {
-                        return Err(Error::Protocol("shell output too large"));
-                    }
-                    let n = data.len() as u32;
-                    if code == SSH_EXTENDED_DATA_STDERR {
-                        out.stderr.extend_from_slice(&data);
-                    } else {
-                        out.stdout.extend_from_slice(&data);
-                    }
-                    if let Some(adj) = self.conn.replenish_window(local_id, n)? {
-                        self.write_payload(&adj)?;
-                    }
-                }
-                ChannelEvent::Request {
-                    channel,
-                    request,
-                    want_reply,
-                } if channel == local_id => {
-                    match request {
-                        ChannelRequest::ExitStatus { code } => out.exit_status = Some(code),
-                        ChannelRequest::ExitSignal { name, .. } => out.exit_signal = Some(name),
-                        _ => {}
-                    }
-                    if want_reply {
-                        let p = self.conn.send_request_failure(local_id)?;
-                        self.write_payload(&p)?;
-                    }
-                }
-                ChannelEvent::Eof { channel } if channel == local_id => {}
-                ChannelEvent::Close { channel } if channel == local_id => {
-                    remote_close_seen = true;
-                    if !local_close_sent {
-                        let p = self.conn.send_close(local_id)?;
-                        self.write_payload(&p)?;
-                        local_close_sent = true;
-                    }
-                }
-                ChannelEvent::WindowAdjust { .. } => {}
-                other => self.handle_unsolicited(&other)?,
-            }
-        }
-
-        Ok(out)
+        self.run_session_io(local_id, stdin, false)
     }
 
     /// One-shot subsystem helper: open a session channel, send a
@@ -2278,13 +2198,7 @@ impl Client {
     /// EOF, then drain the response until the peer CLOSEs. Returns the
     /// accumulated channel data (the stream's stdout half).
     ///
-    /// This is the subsystem analogue of [`exec`]: it doesn't expose the
-    /// channel for streaming use (a `Client::sftp` streaming wrapper will
-    /// land in a follow-up phase), but it's enough to exercise the
-    /// server's subsystem dispatch end-to-end and to drive small
-    /// request/response protocols.
-    ///
-    /// [`exec`]: Self::exec
+    /// For a streaming SFTP session, use [`Self::sftp`].
     pub fn subsystem_once(&mut self, name: &str, stdin: &[u8]) -> Result<Vec<u8>> {
         let (local_id, open_payload) = self.conn.open(ChannelOpen::Session)?;
         self.write_payload(&open_payload)?;
@@ -2314,85 +2228,7 @@ impl Client {
         self.write_payload(&sub_req)?;
         self.await_request_reply(local_id, "subsystem")?;
 
-        // Push stdin (if any), then EOF.
-        if !stdin.is_empty() {
-            let mut off = 0usize;
-            iter_guard = 0;
-            while off < stdin.len() {
-                iter_guard += 1;
-                if iter_guard > MAX_EXEC_ITER {
-                    return Err(Error::Protocol(
-                        "subsystem: stdin drain loop did not converge",
-                    ));
-                }
-                let (payload, taken) = self.conn.send_data(local_id, &stdin[off..])?;
-                if taken == 0 {
-                    let pkt = self.read_one_packet()?;
-                    match self.conn.on_packet(&pkt)? {
-                        ChannelEvent::WindowAdjust { channel, .. } if channel == local_id => {}
-                        ChannelEvent::Close { channel } if channel == local_id => {
-                            return Err(Error::Protocol(
-                                "subsystem: peer closed channel before stdin drain",
-                            ));
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-                self.write_payload(&payload)?;
-                off += taken;
-            }
-        }
-        let eof = self.conn.send_eof(local_id)?;
-        self.write_payload(&eof)?;
-
-        let mut out = Vec::<u8>::new();
-        let mut local_close_sent = false;
-        let mut remote_close_seen = false;
-
-        // Runs until the channel closes: a long-running command may send any
-        // number of packets (MAX_EXEC_OUTPUT bounds what is kept).
-        while !(remote_close_seen && local_close_sent) {
-            let payload = self.read_one_packet()?;
-            let ev = self.conn.on_packet(&payload)?;
-            match ev {
-                ChannelEvent::Data { channel, data } if channel == local_id => {
-                    if out.len() + data.len() > MAX_EXEC_OUTPUT {
-                        return Err(Error::Protocol("subsystem output too large"));
-                    }
-                    let n = data.len() as u32;
-                    out.extend_from_slice(&data);
-                    if let Some(adj) = self.conn.replenish_window(local_id, n)? {
-                        self.write_payload(&adj)?;
-                    }
-                }
-                ChannelEvent::ExtendedData {
-                    channel,
-                    code: _,
-                    data,
-                } if channel == local_id => {
-                    // Subsystems shouldn't send stderr by RFC convention, but
-                    // if they do, treat it like stdout for window accounting.
-                    let n = data.len() as u32;
-                    if let Some(adj) = self.conn.replenish_window(local_id, n)? {
-                        self.write_payload(&adj)?;
-                    }
-                }
-                ChannelEvent::Eof { channel } if channel == local_id => {}
-                ChannelEvent::Close { channel } if channel == local_id => {
-                    remote_close_seen = true;
-                    if !local_close_sent {
-                        let p = self.conn.send_close(local_id)?;
-                        self.write_payload(&p)?;
-                        local_close_sent = true;
-                    }
-                }
-                ChannelEvent::WindowAdjust { .. } => {}
-                other => self.handle_unsolicited(&other)?,
-            }
-        }
-
-        Ok(out)
+        Ok(self.run_session_io(local_id, stdin, true)?.stdout)
     }
 
     /// Open an SFTP session: opens a session channel, requests the `sftp`

@@ -106,7 +106,7 @@ struct ExecState {
     remote_closed: bool,
     /// We sent `CHANNEL_CLOSE`.
     close_sent: bool,
-    /// We forwarded the remote EOF with our own EOF.
+    /// We closed stdin on acceptance of the exec request.
     eof_sent: bool,
 }
 
@@ -286,7 +286,7 @@ impl<S: Read + Write> MioClient<S> {
         self.authenticate(user, alloc::vec![ClientCredential::PublicKey(key)])
     }
 
-    /// Run a command on a fresh session channel. Valid only after
+    /// Run a command with empty stdin on a fresh session channel. Valid only after
     /// [`MioEvent::Authenticated`]. Non-blocking: output is delivered as
     /// [`MioEvent::Data`] / [`MioEvent::ExitStatus`] and the channel's end as
     /// [`MioEvent::ExecClosed`].
@@ -304,17 +304,29 @@ impl<S: Read + Write> MioClient<S> {
     /// Stops at `WouldBlock`, leaving the remainder buffered (see
     /// [`wants_write`](Self::wants_write)).
     pub fn pump_writable(&mut self) -> Result<()> {
+        if matches!(self.phase, Phase::Done) {
+            return Ok(());
+        }
         self.flush()
     }
 
     /// Read all currently-available bytes, advance the protocol state machine,
     /// and queue any resulting [`MioEvent`]s. Call on readable readiness.
     pub fn pump_readable(&mut self) -> Result<()> {
+        if matches!(self.phase, Phase::Done) {
+            return Ok(());
+        }
         self.driver.handle_timeout(Instant::now())?;
         let mut tmp = [0u8; READ_CHUNK];
         loop {
             match self.stream.read(&mut tmp) {
                 Ok(0) => {
+                    // The same readiness can deliver the final command
+                    // packets and EOF. Surface them before Disconnected,
+                    // without trying to flush replies to a closed socket.
+                    self.process_driver_events()?;
+                    self.outbuf.clear();
+                    self.out_pos = 0;
                     self.events.push_back(MioEvent::Disconnected);
                     self.phase = Phase::Done;
                     return Ok(());
@@ -488,7 +500,7 @@ impl<S: Read + Write> MioClient<S> {
                     self.driver.enqueue_payload(&p)?;
                 }
             }
-            ChannelEvent::Eof { channel } if channel == st.channel && !st.eof_sent => {
+            ChannelEvent::Success { channel } if channel == st.channel && !st.eof_sent => {
                 let p = self.conn.send_eof(st.channel)?;
                 self.driver.enqueue_payload(&p)?;
                 st.eof_sent = true;

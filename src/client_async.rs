@@ -22,6 +22,7 @@
 #![cfg(feature = "async")]
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -35,7 +36,7 @@ use crate::channel::{
     ChannelEvent, ChannelOpen, ChannelRequest, ConnectionState, SSH_EXTENDED_DATA_STDERR,
 };
 use crate::client::{
-    AlgoOverrides, Config, ExecOutput, HOST_KEY_MISMATCH_DISABLED,
+    AlgoOverrides, Config, ExecOutput, HOST_KEY_MISMATCH_DISABLED, STREAM_WRITE_WAIT_READ_CAP,
     auth_packet_blocked_after_mismatch, filter_credentials_after_mismatch,
     host_key_verifier_factory, unsolicited_reply,
 };
@@ -172,7 +173,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncClient<S> {
             .await
     }
 
-    /// Run a command and collect its stdout/stderr/exit status.
+    /// Run a command with empty stdin and collect its stdout/stderr/exit status.
     pub async fn exec(&mut self, command: &str) -> Result<ExecOutput> {
         let local_id = self.open_session().await?;
 
@@ -204,16 +205,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncClient<S> {
             return Err(Error::Protocol("exec: request loop did not converge"));
         }
 
+        // This one-shot API has no input stream. A command may wait for
+        // its stdin to end before it sends any output.
+        let eof = self.conn.send_eof(local_id)?;
+        self.write_payload(&eof).await?;
         let mut out = ExecOutput {
             stdout: Vec::new(),
             stderr: Vec::new(),
             exit_status: None,
             exit_signal: None,
         };
-        let (mut eof_sent, mut close_sent, mut remote_close) = (false, false, false);
         // Runs until the channel closes: a long-running command may send any
         // number of packets (MAX_EXEC_OUTPUT bounds what is kept).
-        while !(remote_close && close_sent) {
+        loop {
             let payload = self.read_one_packet().await?;
             match self.conn.on_packet(&payload)? {
                 ChannelEvent::Data { channel, data } if channel == local_id => {
@@ -253,23 +257,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncClient<S> {
                         self.write_payload(&p).await?;
                     }
                 }
-                ChannelEvent::Eof { channel } if channel == local_id && !eof_sent => {
-                    let p = self.conn.send_eof(local_id)?;
-                    self.write_payload(&p).await?;
-                    eof_sent = true;
-                }
                 ChannelEvent::Close { channel } if channel == local_id => {
-                    remote_close = true;
-                    if !close_sent {
-                        let p = self.conn.send_close(local_id)?;
-                        self.write_payload(&p).await?;
-                        close_sent = true;
-                    }
+                    let p = self.conn.send_close(local_id)?;
+                    self.write_payload(&p).await?;
+                    return Ok(out);
                 }
                 other => self.handle_unsolicited(&other).await?,
             }
         }
-        Ok(out)
     }
 
     /// Open a `direct-streamlocal`/`direct-tcpip`-style raw byte channel and
@@ -322,7 +317,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncClient<S> {
         Ok(AsyncChannel {
             client: self,
             channel: local_id,
-            read_buf: Vec::new(),
+            read_buf: VecDeque::new(),
             remote_eof: false,
             close_sent: false,
         })
@@ -450,7 +445,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncClient<S> {
 pub struct AsyncChannel<'a, S> {
     client: &'a mut AsyncClient<S>,
     channel: u32,
-    read_buf: Vec<u8>,
+    read_buf: VecDeque<u8>,
     remote_eof: bool,
     close_sent: bool,
 }
@@ -458,51 +453,53 @@ pub struct AsyncChannel<'a, S> {
 impl<S: AsyncRead + AsyncWrite + Unpin> AsyncChannel<'_, S> {
     /// Read up to `buf.len()` bytes from the channel. Returns `Ok(0)` at EOF.
     pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-        loop {
-            if !self.read_buf.is_empty() {
-                let n = self.read_buf.len().min(buf.len());
-                buf[..n].copy_from_slice(&self.read_buf[..n]);
-                self.read_buf.drain(..n);
-                return Ok(n);
-            }
-            if self.remote_eof {
-                return Ok(0);
-            }
-            let payload = self.client.read_one_packet().await?;
-            match self.client.conn.on_packet(&payload)? {
-                ChannelEvent::Data { channel, data } if channel == self.channel => {
-                    self.read_buf.extend_from_slice(&data);
-                    self.client
-                        .replenish(self.channel, data.len() as u32)
-                        .await?;
-                }
-                ChannelEvent::Eof { channel } if channel == self.channel => {
-                    self.remote_eof = true;
-                }
-                ChannelEvent::Close { channel } if channel == self.channel => {
-                    self.remote_eof = true;
-                    return Ok(0);
-                }
-                other => self.client.handle_unsolicited(&other).await?,
-            }
+        while !buf.is_empty() && self.read_buf.is_empty() && !self.remote_eof {
+            self.pump_one().await?;
         }
+        std::io::Read::read(&mut self.read_buf, buf).map_err(Error::Io)
+    }
+
+    /// Reads and writes both drive the connection. Keep any inbound bytes
+    /// that arrive while a write waits for the peer's window to reopen.
+    async fn pump_one(&mut self) -> Result<()> {
+        let payload = self.client.read_one_packet().await?;
+        match self.client.conn.on_packet(&payload)? {
+            ChannelEvent::Data { channel, data } if channel == self.channel => {
+                // Replenishing immediately lets a peer finish its response
+                // while we are still writing. Bound unread data as for the
+                // blocking channel stream.
+                if self.read_buf.len() + data.len() > STREAM_WRITE_WAIT_READ_CAP {
+                    return Err(Error::Protocol("channel write: too much unread data"));
+                }
+                let n = data.len() as u32;
+                self.read_buf.extend(data);
+                self.client.replenish(channel, n).await?;
+            }
+            ChannelEvent::ExtendedData { channel, data, .. } if channel == self.channel => {
+                // This raw byte channel only exposes the regular data stream.
+                self.client.replenish(channel, data.len() as u32).await?;
+            }
+            ChannelEvent::Eof { channel } if channel == self.channel => {
+                self.remote_eof = true;
+            }
+            ChannelEvent::Close { channel } if channel == self.channel => {
+                self.remote_eof = true;
+                self.close().await?;
+            }
+            other => self.client.handle_unsolicited(&other).await?,
+        }
+        Ok(())
     }
 
     /// Write all of `data` to the channel, respecting the peer's window.
     pub async fn write(&mut self, mut data: &[u8]) -> Result<()> {
         while !data.is_empty() {
             let (payload, taken) = self.client.conn.send_data(self.channel, data)?;
-            if !payload.is_empty() {
-                self.client.write_payload(&payload).await?;
-            }
             if taken == 0 {
-                // Window full — pump one inbound packet to collect a
-                // WINDOW_ADJUST, then retry.
-                let p = self.client.read_one_packet().await?;
-                let ev = self.client.conn.on_packet(&p)?;
-                self.client.handle_unsolicited(&ev).await?;
+                self.pump_one().await?;
                 continue;
             }
+            self.client.write_payload(&payload).await?;
             data = &data[taken..];
         }
         Ok(())

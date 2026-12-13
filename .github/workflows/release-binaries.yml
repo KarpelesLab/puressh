@@ -2,7 +2,7 @@ name: Release binaries
 
 # Fires whenever a GitHub Release is published. release-plz creates the
 # release on its own (see release-plz.yml); this workflow attaches cross-built
-# `ssh` and `sshd` binaries to it.
+# `ssh` and C libraries to it, plus `sshd` on Linux and macOS.
 #
 # Also exposed via workflow_dispatch so a failed asset upload can be retried
 # against an existing release without re-tagging.
@@ -69,11 +69,10 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Build CLI binaries and C library
+      - name: Build Windows client and C library
         shell: bash
         run: |
-          cargo build --release --features server,pam,agent --bin ssh  --target ${{ matrix.target }}
-          cargo build --release --features server,pam,agent --bin sshd --target ${{ matrix.target }}
+          cargo build --release --bin ssh --target ${{ matrix.target }}
           cargo rustc --lib --release --features ffi --crate-type staticlib --target ${{ matrix.target }}
           cargo rustc --lib --release --features ffi --crate-type cdylib    --target ${{ matrix.target }}
 
@@ -86,19 +85,8 @@ jobs:
           # LICENSE is optional — copy if present.
           [[ -f LICENSE ]] && cp LICENSE staging/ || true
           td="target/${{ matrix.target }}/release"
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
-            cp "$td/ssh.exe"  staging/bin/
-            cp "$td/sshd.exe" staging/bin/
-            cp "$td/puressh.lib"     staging/lib/ 2>/dev/null || true  # static library
-            cp "$td/puressh.dll"     staging/lib/ 2>/dev/null || true  # shared library
-            cp "$td/puressh.dll.lib" staging/lib/ 2>/dev/null || true  # import library for the DLL
-          else
-            cp "$td/ssh"  staging/bin/
-            cp "$td/sshd" staging/bin/
-            cp "$td/libpuressh.a" staging/lib/
-            cp "$td"/libpuressh.so    staging/lib/ 2>/dev/null || true  # Linux
-            cp "$td"/libpuressh.dylib staging/lib/ 2>/dev/null || true  # macOS
-          fi
+          cp "$td/ssh.exe" staging/bin/
+          cp "$td/puressh.lib" "$td/puressh.dll" "$td/puressh.dll.lib" staging/lib/
           ls -R staging
 
       - name: Pack archive

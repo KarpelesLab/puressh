@@ -9,22 +9,21 @@ section of `include/puressh.h` to a runnable demo.
 From the repository root:
 
 ```sh
-cargo build --features ffi --release
+cargo rustc --lib --release --features ffi --crate-type staticlib
+cargo rustc --lib --release --features ffi --crate-type cdylib
 ```
 
 That produces `target/release/libpuressh.a` and a platform-appropriate
 shared library (`libpuressh.so` on Linux, `libpuressh.dylib` on macOS).
-Then, from this directory:
+To link the static library, run the following commands from `examples/c`.
 
 ```sh
 # Linux / macOS
-cc -I../../include -L../../target/release \
-    -o sftp_demo sftp_demo.c \
-    -lpuressh -lpthread -ldl -lm
+cc -I../../include -o sftp_demo sftp_demo.c \
+    ../../target/release/libpuressh.a -lpthread -ldl -lm
 
-cc -I../../include -L../../target/release \
-    -o agent_demo agent_demo.c \
-    -lpuressh -lpthread -ldl -lm
+cc -I../../include -o agent_demo agent_demo.c \
+    ../../target/release/libpuressh.a -lpthread -ldl -lm
 ```
 
 (On macOS the `-ldl` is unnecessary but harmless.)
@@ -73,10 +72,12 @@ Usage:
 
 - All examples use the high-level error code → `pcssh_error_message()`
   pattern; the message is for humans, the int is the API contract.
-- Examples allocate fixed-size buffers (8 KiB) for stdout/stderr,
-  filenames, etc.; a real consumer should follow the two-pass pattern
-  (call once with `cap=0` to learn the required size, allocate, call
-  again).
+- Check each function's buffer contract. For example, `pcssh_sftp_readdir`
+  retains the current entry on `PCSSH_ERR_BUFFER_TOO_SMALL`, so you can
+  resize the buffers and retry. **Every call to `pcssh_client_exec` runs
+  the command again**, including a call with zero output capacity. Allocate
+  buffers before execution and avoid automatic retries for commands with
+  side effects.
 - The "two SFTP sessions on one client" demo is backed by per-channel
   fairness (one pumper at a time; the other readers sleep on their
   channel's `Condvar`) and per-channel backpressure (receive-window

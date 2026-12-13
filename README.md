@@ -63,13 +63,15 @@ the repository is built.
 
 ### Other platforms
 
-Prebuilt `ssh` / `sshd` (and the C library) for Linux, macOS and Windows are
-attached to each [GitHub release](https://github.com/KarpelesLab/puressh/releases).
+Each [GitHub release](https://github.com/KarpelesLab/puressh/releases) includes
+`ssh` and the C library for Linux, macOS and Windows. The `sshd` daemon
+requires Unix and ships in the Linux and macOS archives.
 
 ### From source
 
 ```sh
-cargo install puressh --features server,agent   # CLI binaries
+cargo install puressh                           # client tools
+cargo install puressh --features server,agent   # include sshd and ssh-agent on Unix
 ```
 
 Or add the library to a project:
@@ -172,14 +174,20 @@ puressh = { version = "0.2", default-features = false, features = ["alloc"] }
 
 ## Quick start
 
+Pass a populated `known_hosts` file to this example. `connect_to_host` passes
+the hostname and port to the verifier. The address-only `Client::connect`
+cannot supply that information and rejects this policy.
+
 ```rust,no_run
 use puressh::client::{Client, Config};
+use puressh::known_hosts::KnownHosts;
+use std::sync::{Arc, Mutex};
 
-fn main() -> Result<(), puressh::Error> {
-    // `Config::insecure()` trusts any host key — fine for a throwaway example.
-    // Use `Config::with_known_hosts(store)` for OpenSSH-style strict checking.
-    let mut c = Client::connect("example.com:22", Config::insecure())?;
-    c.authenticate_password("alice", "hunter2")?;
+fn run(known_hosts: &std::path::Path, password: &str) -> Result<(), puressh::Error> {
+    let store = Arc::new(Mutex::new(KnownHosts::load(known_hosts)?));
+    let cfg = Config::with_known_hosts(store);
+    let mut c = Client::connect_to_host("example.com", 22, cfg)?;
+    c.authenticate_password("alice", password)?;
 
     let out = c.exec("uname -a")?;
     println!("{}", String::from_utf8_lossy(&out.stdout));
@@ -201,8 +209,9 @@ particular runtime — `AsyncClient::connect` takes any
 use puressh::client::Config;
 use puressh::client_async::AsyncClient;
 
-let mut c = AsyncClient::connect(stream, "example.com", 22, Config::insecure()).await?;
-c.authenticate_password("alice", "hunter2").await?;
+let cfg = Config::with_known_hosts(store);
+let mut c = AsyncClient::connect(stream, "example.com", 22, cfg).await?;
+c.authenticate_password("alice", password).await?;
 let out = c.exec("uname -a").await?;
 ```
 

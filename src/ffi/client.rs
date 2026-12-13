@@ -460,8 +460,9 @@ pub unsafe extern "C" fn pcssh_client_auth_publickey(
 ///
 /// If either buffer is too small, returns [`PCSSH_ERR_BUFFER_TOO_SMALL`]
 /// and writes the *required* sizes to the corresponding `*_out_len`. The
-/// caller can then resize and retry — though note that the command has
-/// already completed; the exec is not re-executed on retry.
+/// command has already completed. Calling again with larger buffers runs
+/// the command a second time. Avoid automatic retries for commands with
+/// side effects.
 ///
 /// On any other error (`PCSSH_ERR_INVALID_ARGUMENT` aside, where the
 /// out-pointers may themselves be the invalid argument) the out-params

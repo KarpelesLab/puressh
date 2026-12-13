@@ -2,9 +2,9 @@
 //!
 //! [`SftpClient::new`] takes any `Read+Write` transport (typically a
 //! [`puressh::client::Client`](crate::client) channel running the `sftp`
-//! subsystem) and exposes one method per SFTP operation. Each call writes
-//! a request, reads the matching response, and validates the id round-trip
-//! — there is no request pipelining at this layer.
+//! subsystem) and exposes one method per SFTP operation. Single requests
+//! wait for their matching reply. [`SftpClient::read_to`] and
+//! [`SftpClient::write_from`] pipeline file transfers.
 
 use std::io::{Read, Write};
 
@@ -35,6 +35,7 @@ impl<T: Read + Write> SftpClient<T> {
                 extensions: vec![],
             },
         )?;
+        transport.flush()?;
         let body = read_packet(&mut transport)?;
         let (server_version, extensions) = match Packet::decode(&body)? {
             Packet::Version {
@@ -72,16 +73,13 @@ impl<T: Read + Write> SftpClient<T> {
         id
     }
 
-    fn request(&mut self, mut pkt: Packet) -> Result<Packet, SftpError> {
-        let id = self.next_id();
-        set_id(&mut pkt, id);
-        write_packet(&mut self.transport, &pkt)?;
-        let body = read_packet(&mut self.transport)?;
-        let resp = Packet::decode(&body)?;
-        match resp.id() {
-            Some(rid) if rid == id => Ok(resp),
-            _ => Err(SftpError::Protocol("sftp: response id mismatch")),
+    fn request(&mut self, pkt: Packet) -> Result<Packet, SftpError> {
+        let id = self.send(pkt)?;
+        let (rid, resp) = self.recv()?;
+        if rid != id {
+            return Err(SftpError::Protocol("sftp: response id mismatch"));
         }
+        Ok(resp)
     }
 
     /// Whether the server advertised the extension `name` (for example
@@ -228,6 +226,9 @@ impl<T: Read + Write> SftpClient<T> {
 
     /// Receive the next reply, whatever request it answers.
     fn recv(&mut self) -> Result<(u32, Packet), SftpError> {
+        // Flush at the read boundary so one batch of pipelined requests
+        // can share a single write on a buffered transport.
+        self.transport.flush()?;
         let body = read_packet(&mut self.transport)?;
         let resp = Packet::decode(&body)?;
         let id = resp

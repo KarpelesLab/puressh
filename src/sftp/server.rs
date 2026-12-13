@@ -206,6 +206,9 @@ impl SftpServerSession {
         )?;
 
         loop {
+            // Deliver VERSION or the previous reply before waiting for the
+            // next request. A buffered writer may otherwise hold it forever.
+            t.flush()?;
             let body = match read_packet(&mut t) {
                 Ok(b) => b,
                 Err(SftpError::Io(e))
@@ -527,21 +530,22 @@ impl SftpServerSession {
     fn op_fsetstat(&mut self, id: u32, handle: Vec<u8>, attrs: Attrs) -> Result<Packet, SftpError> {
         self.require_writable()?;
         let h = parse_handle(&handle)?;
-        let p = match self
+        match self
             .handles
             .get(&h)
             .ok_or_else(|| SftpError::status_msg(FxpStatus::Failure, "invalid handle"))?
         {
-            FileHandle::File { path, .. } => path.clone(),
-            FileHandle::Dir { path, .. } => path.clone(),
-        };
-        apply_attrs(
-            &p,
-            &attrs,
-            self.opts.root.is_some(),
-            self.opts.max_set_len,
-            self.opts.allow_special_bits,
-        )?;
+            // A rename can leave the original name pointing at a different
+            // file. Use the same open file as READ, WRITE and FSTAT.
+            FileHandle::File { file, .. } => apply_file_attrs(file, &attrs, &self.opts)?,
+            FileHandle::Dir { path, .. } => apply_attrs(
+                path,
+                &attrs,
+                self.opts.root.is_some(),
+                self.opts.max_set_len,
+                self.opts.allow_special_bits,
+            )?,
+        }
         Ok(status_ok(id))
     }
 
@@ -1351,6 +1355,44 @@ fn map_open_err(e: io::Error) -> SftpError {
     SftpError::Io(e)
 }
 
+fn check_set_len(size: u64, max_set_len: u64) -> Result<(), SftpError> {
+    if size > max_set_len {
+        return Err(SftpError::status_msg(
+            FxpStatus::PermissionDenied,
+            "set_len above configured maximum",
+        ));
+    }
+    Ok(())
+}
+
+fn apply_file_attrs(file: &File, a: &Attrs, opts: &SftpServerOptions) -> Result<(), SftpError> {
+    if let Some(size) = a.size {
+        check_set_len(size, opts.max_set_len)?;
+        file.set_len(size)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, fchown};
+        if let Some(mode) = a.permissions {
+            file.set_permissions(fs::Permissions::from_mode(mask_mode(
+                mode,
+                opts.allow_special_bits,
+            )))?;
+        }
+        if let Some((uid, gid)) = a.uid_gid {
+            fchown(file, Some(uid), Some(gid))?;
+        }
+    }
+    if let Some((atime, mtime)) = a.atime_mtime {
+        use std::time::{Duration, UNIX_EPOCH};
+        let times = fs::FileTimes::new()
+            .set_accessed(UNIX_EPOCH + Duration::from_secs(atime.into()))
+            .set_modified(UNIX_EPOCH + Duration::from_secs(mtime.into()));
+        file.set_times(times)?;
+    }
+    Ok(())
+}
+
 fn apply_attrs(
     path: &Path,
     a: &Attrs,
@@ -1359,12 +1401,7 @@ fn apply_attrs(
     allow_special_bits: bool,
 ) -> Result<(), SftpError> {
     if let Some(size) = a.size {
-        if size > max_set_len {
-            return Err(SftpError::status_msg(
-                FxpStatus::PermissionDenied,
-                "set_len above configured maximum",
-            ));
-        }
+        check_set_len(size, max_set_len)?;
         // Open with O_NOFOLLOW when jailed so we can't be lured into
         // truncating a file outside the jail through a planted symlink.
         let mut opt = OpenOptions::new();

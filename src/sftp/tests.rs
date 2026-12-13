@@ -69,6 +69,55 @@ fn version_handshake() {
 }
 
 #[test]
+fn buffered_transports_flush_before_waiting_for_replies() {
+    use std::io::{self, BufWriter, Read, Write};
+
+    struct Buffered(BufWriter<UnixStream>);
+
+    impl Write for Buffered {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl Read for Buffered {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            // Catch a missing flush before both ends block indefinitely.
+            assert!(self.0.buffer().is_empty(), "unflushed SFTP packet");
+            self.0.get_mut().read(buf)
+        }
+    }
+
+    let tmp = TempDir::new("buffered");
+    let opts = SftpServerOptions::new(tmp.path());
+    let (a, b) = pair();
+    let h = thread::spawn(move || {
+        SftpServerSession::new(opts)
+            .run(Buffered(BufWriter::new(a)))
+            .unwrap();
+    });
+    let mut client = SftpClient::new(Buffered(BufWriter::new(b))).unwrap();
+    let handle = client
+        .open(b"file", FXF_READ | FXF_WRITE | FXF_CREAT, Attrs::default())
+        .unwrap();
+    let mut data = b"buffered file transfer".as_slice();
+    client
+        .write_from(&handle, 0, 4, 3, &mut data, |_| {})
+        .unwrap();
+    let mut result = Vec::new();
+    client
+        .read_to(&handle, 0, 4, 3, &mut result, |_| {})
+        .unwrap();
+    assert_eq!(result, b"buffered file transfer");
+    client.close(&handle).unwrap();
+    drop(client);
+    h.join().unwrap();
+}
+
+#[test]
 fn open_write_read_close() {
     let tmp = TempDir::new("rw");
     let (a, b) = pair();
@@ -331,6 +380,60 @@ fn fstat_after_open() {
     let attrs = client.fstat(&handle).unwrap();
     assert_eq!(attrs.size, Some(5));
     client.close(&handle).unwrap();
+    drop(client);
+    h.join().unwrap();
+}
+
+#[test]
+fn fsetstat_uses_the_open_file_after_rename() {
+    let tmp = TempDir::new("fsetstat");
+    let (a, b) = pair();
+    let opts = SftpServerOptions::new(tmp.path())
+        .with_root(tmp.path())
+        .with_max_set_len(8);
+    let h = spawn_server(opts, a);
+    let mut client = SftpClient::new(b).unwrap();
+    let file = client
+        .open(b"original", FXF_WRITE | FXF_CREAT, Attrs::default())
+        .unwrap();
+    client.write(&file, 0, b"contents").unwrap();
+    client.rename(b"original", b"moved").unwrap();
+    let attrs = Attrs {
+        size: Some(4),
+        permissions: Some(0o7640),
+        atime_mtime: Some((1_000_000, 2_000_000)),
+        ..Attrs::default()
+    };
+    client.fsetstat(&file, attrs.clone()).unwrap();
+    let updated = client.fstat(&file).unwrap();
+    assert_eq!(updated.size, Some(4));
+    assert_eq!(updated.permissions.unwrap() & 0o7777, 0o640);
+    assert_eq!(updated.atime_mtime, attrs.atime_mtime);
+    expect_denied(client.fsetstat(
+        &file,
+        Attrs {
+            size: Some(9),
+            ..Attrs::default()
+        },
+    ));
+    assert_eq!(fs::read(tmp.path().join("moved")).unwrap(), b"cont");
+
+    fs::write(tmp.path().join("original"), b"new document").unwrap();
+    client
+        .fsetstat(
+            &file,
+            Attrs {
+                size: Some(2),
+                ..attrs
+            },
+        )
+        .unwrap();
+    client.close(&file).unwrap();
+    assert_eq!(fs::read(tmp.path().join("moved")).unwrap(), b"co");
+    assert_eq!(
+        fs::read(tmp.path().join("original")).unwrap(),
+        b"new document"
+    );
     drop(client);
     h.join().unwrap();
 }

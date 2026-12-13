@@ -696,25 +696,20 @@ pub fn all_match(conds: &[MatchCondition], ctx: &MatchContext<'_>, policy: ExecP
 /// Only compiled under `std`. Without `std` we can't spawn a process; the
 /// caller will never invoke us because `ExecPolicy::Allow` requires the
 /// std-only loader entry points anyway.
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", any(unix, windows)))]
 fn run_exec_match(cmd: &str) -> bool {
     use std::process::Command;
     #[cfg(unix)]
     let result = Command::new("/bin/sh").arg("-c").arg(cmd).status();
     #[cfg(windows)]
     let result = Command::new("cmd").arg("/C").arg(cmd).status();
-    #[cfg(not(any(unix, windows)))]
-    let result: Result<std::process::ExitStatus, std::io::Error> = Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "Match exec is not supported on this platform",
-    ));
     match result {
         Ok(status) => status.success(),
         Err(_) => false,
     }
 }
 
-#[cfg(not(feature = "std"))]
+#[cfg(not(all(feature = "std", any(unix, windows))))]
 fn run_exec_match(_cmd: &str) -> bool {
     false
 }

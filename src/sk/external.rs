@@ -3,13 +3,14 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use std::ffi::{c_char, c_int};
+use std::ffi::{c_char, c_int, c_void};
 
 use dlsym::Bindings;
+use purecrypto::zeroize::Zeroize;
 
 use super::{
     Algorithm, COptions, CPin, EnrollResponse, Provider, ResidentKey, SignResponse, SkError,
-    SkOption, c_application, copy_bytes, copy_cstr, free, free_bytes,
+    SkOption, c_application, copy_bytes, copy_cstr,
 };
 
 /// `struct sk_option`.
@@ -95,9 +96,77 @@ dlsym::library! {
     }
 }
 
+// FullRust's loader supplies its own malloc family in the global scope.
+// Looking up free on a provider handle can instead return the system
+// libc implementation, which cannot release those allocations.
+#[cfg(target_os = "fullrust")]
+dlsym::library! {
+    struct ProviderHeap {
+        unsafe extern "C" {
+            fn free(ptr: *mut c_void);
+        }
+    }
+}
+
+#[cfg(not(target_os = "fullrust"))]
+struct ProviderHeap;
+
+impl ProviderHeap {
+    #[cfg(target_os = "fullrust")]
+    fn open() -> Result<Self, SkError> {
+        dlsym::Library::this()
+            // SAFETY: the global allocator implements the C free ABI and
+            // remains loaded for the lifetime of the loader context.
+            .and_then(|lib| unsafe { Self::load(lib) })
+            .map_err(|e| SkError::Provider(alloc::format!("provider allocator: {e}")))
+    }
+
+    // On hosted targets the middleware ABI uses the process C allocator.
+    #[cfg(not(target_os = "fullrust"))]
+    unsafe fn free(&self, ptr: *mut c_void) {
+        unsafe extern "C" {
+            fn free(ptr: *mut c_void);
+        }
+        // SAFETY: the caller passes a provider allocation or null.
+        unsafe { free(ptr) };
+    }
+
+    /// Wipe and free a buffer allocated by this provider.
+    ///
+    /// # Safety
+    ///
+    /// The pointer must be null or a live malloc allocation of at least
+    /// `len` bytes, transferred to the caller for disposal.
+    unsafe fn free_bytes(&self, ptr: *mut u8, len: usize) {
+        if ptr.is_null() {
+            return;
+        }
+        // SAFETY: the caller owns the buffer until it is freed below.
+        unsafe { core::slice::from_raw_parts_mut(ptr, len) }.zeroize();
+        // SAFETY: this is the provider's allocation, freed once.
+        unsafe { self.free(ptr.cast()) };
+    }
+}
+
+#[cfg(all(test, target_os = "fullrust"))]
+#[test]
+fn release_buffer_from_foreign_allocator() {
+    let heap = ProviderHeap::open().unwrap();
+    let global = dlsym::Library::this().unwrap();
+    type Calloc = unsafe extern "C" fn(usize, usize) -> *mut c_void;
+    // SAFETY: the loader's global calloc uses the C ABI and stays loaded.
+    let calloc = unsafe { global.get::<Calloc>(c"calloc") }.unwrap();
+    // SAFETY: allocate 32 initialized bytes in the provider's runtime.
+    let ptr = unsafe { calloc.call((1, 32)) };
+    assert!(!ptr.is_null());
+    // SAFETY: the allocation is live and transferred exactly once.
+    unsafe { heap.free_bytes(ptr.cast(), 32) };
+}
+
 /// A provider library.
 pub struct ExternalProvider {
     api: SkApi,
+    heap: ProviderHeap,
     path: String,
 }
 
@@ -130,6 +199,10 @@ impl ExternalProvider {
         }
         Ok(Self {
             api,
+            #[cfg(target_os = "fullrust")]
+            heap: ProviderHeap::open()?,
+            #[cfg(not(target_os = "fullrust"))]
+            heap: ProviderHeap,
             path: path.into(),
         })
     }
@@ -141,7 +214,7 @@ impl ExternalProvider {
 ///
 /// `r` is a live response from the provider, its buffers `malloc`ed; it
 /// is freed here (its fields, not the struct itself).
-unsafe fn take_enroll(r: &mut RawEnrollResponse) -> EnrollResponse {
+unsafe fn take_enroll(heap: &ProviderHeap, r: &mut RawEnrollResponse) -> EnrollResponse {
     // SAFETY (all below): the provider's buffers, of the stated lengths.
     let out = unsafe {
         EnrollResponse {
@@ -155,11 +228,11 @@ unsafe fn take_enroll(r: &mut RawEnrollResponse) -> EnrollResponse {
     };
     // SAFETY: each freed once; the pointers are cleared after.
     unsafe {
-        free_bytes(r.public_key, r.public_key_len);
-        free_bytes(r.key_handle, r.key_handle_len);
-        free_bytes(r.signature, r.signature_len);
-        free_bytes(r.attestation_cert, r.attestation_cert_len);
-        free_bytes(r.authdata, r.authdata_len);
+        heap.free_bytes(r.public_key, r.public_key_len);
+        heap.free_bytes(r.key_handle, r.key_handle_len);
+        heap.free_bytes(r.signature, r.signature_len);
+        heap.free_bytes(r.attestation_cert, r.attestation_cert_len);
+        heap.free_bytes(r.authdata, r.authdata_len);
     }
     r.public_key = core::ptr::null_mut();
     r.key_handle = core::ptr::null_mut();
@@ -205,9 +278,9 @@ impl Provider for ExternalProvider {
             });
         }
         // SAFETY: a provider response, taken then freed once.
-        let out = unsafe { take_enroll(&mut *resp) };
+        let out = unsafe { take_enroll(&self.heap, &mut *resp) };
         // SAFETY: the struct itself is `malloc`ed too.
-        unsafe { free(resp.cast()) };
+        unsafe { self.heap.free(resp.cast()) };
         if rc != 0 {
             return Err(SkError::from_code(rc));
         }
@@ -259,9 +332,9 @@ impl Provider for ExternalProvider {
                 sig_r: copy_bytes(r.sig_r, r.sig_r_len),
                 sig_s: copy_bytes(r.sig_s, r.sig_s_len),
             };
-            free_bytes(r.sig_r, r.sig_r_len);
-            free_bytes(r.sig_s, r.sig_s_len);
-            free(resp.cast());
+            self.heap.free_bytes(r.sig_r, r.sig_r_len);
+            self.heap.free_bytes(r.sig_s, r.sig_s_len);
+            self.heap.free(resp.cast());
             out
         };
         if rc != 0 {
@@ -295,7 +368,7 @@ impl Provider for ExternalProvider {
                 // SAFETY: a provider-allocated resident key, freed once.
                 unsafe {
                     let r = &mut *rk;
-                    let key = take_enroll(&mut r.key);
+                    let key = take_enroll(&self.heap, &mut r.key);
                     let application = copy_cstr(r.application);
                     let user_id = copy_bytes(r.user_id, r.user_id_len);
                     if let Some(algorithm) = Algorithm::from_id(r.alg) {
@@ -308,13 +381,13 @@ impl Provider for ExternalProvider {
                             user_id,
                         });
                     }
-                    free(r.application.cast());
-                    free_bytes(r.user_id, r.user_id_len);
-                    free(rk.cast());
+                    self.heap.free(r.application.cast());
+                    self.heap.free_bytes(r.user_id, r.user_id_len);
+                    self.heap.free(rk.cast());
                 }
             }
             // SAFETY: the array is `malloc`ed.
-            unsafe { free(rks.cast()) };
+            unsafe { self.heap.free(rks.cast()) };
         }
         if rc != 0 {
             return Err(SkError::from_code(rc));

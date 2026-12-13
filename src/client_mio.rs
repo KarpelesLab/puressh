@@ -571,7 +571,7 @@ impl<S: Read + Write> MioClient<S> {
 // Drive the readiness frontend in a *real* mio `Poll` loop against the in-crate
 // blocking `Server`, proving the WouldBlock-based pumps complete a full
 // handshake → auth → exec round-trip. Built only with `--features mio`.
-#[cfg(all(test, feature = "server"))]
+#[cfg(all(test, feature = "server", not(target_os = "fullrust")))]
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};

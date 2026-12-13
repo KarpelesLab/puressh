@@ -7407,8 +7407,7 @@ fn run_session(
             }
         })
     });
-    // Windows has no SIGWINCH: poll the console's size and send a change
-    // only when it actually moved.
+    // Without a SIGWINCH handler, poll for changes to the terminal size.
     #[cfg(not(unix))]
     let _t_winch = interactive.then(|| {
         let s = shared.clone();
@@ -7459,17 +7458,30 @@ fn query_window_size() -> (u32, u32, u32, u32) {
 /// The console's size, as `(cols, rows, px_w, px_h)`. Windows consoles have no
 /// pixel size and no ioctl; a console that cannot be queried falls back to the
 /// same 80x24 the Unix path uses.
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn query_window_size() -> (u32, u32, u32, u32) {
     common::console_window_size().map_or((80, 24, 0, 0), |(c, r)| (c, r, 0, 0))
+}
+
+#[cfg(target_os = "fullrust")]
+fn query_window_size() -> (u32, u32, u32, u32) {
+    oscall::io::stdin()
+        .and_then(|input| oscall::io::terminal_size(input).ok())
+        .filter(|size| size.columns() > 0 && size.rows() > 0)
+        .map_or((80, 24, 0, 0), |size| {
+            (size.columns().into(), size.rows().into(), 0, 0)
+        })
 }
 
 /// The local terminal's raw-mode guard for a PTY session.
 #[cfg(unix)]
 type LocalRawGuard = common::TermiosRawGuard;
 /// The local terminal's raw-mode guard for a PTY session.
-#[cfg(not(unix))]
+#[cfg(windows)]
 type LocalRawGuard = common::ConsoleRawGuard;
+// oscall 0.1.8 can query a terminal but cannot switch it to raw mode.
+#[cfg(target_os = "fullrust")]
+enum LocalRawGuard {}
 
 /// Put the local terminal into raw mode for a PTY session and report the
 /// terminal modes to encode into the `pty-req` (Windows consoles have no
@@ -7495,9 +7507,13 @@ fn local_tty_enter() -> (Vec<u8>, Option<LocalRawGuard>) {
         }
         (modes, Some(common::TermiosRawGuard::install(&original)))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
         (Vec::new(), common::ConsoleRawGuard::enter())
+    }
+    #[cfg(target_os = "fullrust")]
+    {
+        (Vec::new(), None)
     }
 }
 
@@ -8023,7 +8039,7 @@ fn sockaddr_bytes(addr: &std::net::SocketAddr) -> (Vec<u8>, libc::socklen_t) {
     }
 }
 
-#[cfg(all(unix, has_oscall))]
+#[cfg(all(any(unix, target_os = "fullrust"), has_oscall))]
 fn borrow_socket(sock: &impl std::os::fd::AsFd) -> oscall::net::BorrowedSocket<'_> {
     sock.as_fd().into()
 }

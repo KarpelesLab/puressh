@@ -166,6 +166,15 @@ Unix builds with `std` still use `libc` for the public
 lookups and platform-specific calls. Neither `libc` nor `oscall` is needed
 by the `no_std` protocol core.
 
+For a static Linux client with the [FullRust](https://github.com/KarpelesLab/fullrust)
+toolchain, select the target explicitly, for example with
+`cargo +fullrust-1.99 build --target x86_64-unknown-linux-fullrust --bin ssh`.
+The Rust dependency tree for this target excludes `libc`. When a FIDO or
+PKCS#11 provider is requested, `dlsym` loads it through the system loader.
+FullRust currently supports terminal sizing but leaves the local terminal
+in its existing mode, so interactive input can echo. The Unix-only
+`sshd` and `ssh-agent` daemons are unavailable on this target.
+
 A custom transport can implement `Transport::split_reader` so that
 `SharedClient` can wait for input without holding its lock.
 

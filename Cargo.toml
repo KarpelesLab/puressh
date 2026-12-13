@@ -112,7 +112,7 @@ tokio-util = { version = "0.7.20", default-features = false, features = ["compat
 
 # Match the oscall backends in build.rs. Other Unix targets retain their
 # native implementations.
-[target.'cfg(any(all(target_os = "linux", target_endian = "little", any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm", target_arch = "aarch64", target_arch = "riscv32", target_arch = "riscv64")), all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")), all(windows, any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm", target_arch = "aarch64"))))'.dependencies]
+[target.'cfg(any(all(any(target_os = "linux", target_os = "fullrust"), target_endian = "little", any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm", target_arch = "aarch64", target_arch = "riscv32", target_arch = "riscv64")), all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")), all(windows, any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm", target_arch = "aarch64"))))'.dependencies]
 oscall = { version = "0.1.8", optional = true }
 
 # Unix-only deps for the server side (the `server` library code and the
@@ -145,9 +145,10 @@ nix = { version = "0.32.0", default-features = false, optional = true, features 
 
 [dev-dependencies]
 hex = "0.4.3"
-# Real runtimes used only to exercise the native frontends in tests:
-# `--features tokio` drives `connect_tokio` on a tokio runtime; `--features mio`
-# drives the readiness frontend in a mio `Poll` loop. Neither is a library dep.
+
+# Only the runtime integration tests need OS polling. Mio and socket2
+# have no FullRust backend. The library's I/O traits still work there.
+[target.'cfg(not(target_os = "fullrust"))'.dev-dependencies]
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "net", "io-util"] }
 mio = { version = "1.2.6", default-features = false, features = ["net", "os-poll"] }
 

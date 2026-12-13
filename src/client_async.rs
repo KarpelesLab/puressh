@@ -824,7 +824,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "tokio")]
+    #[cfg(all(feature = "tokio", not(target_os = "fullrust")))]
     fn tokio_pinned_host_key_mismatch_is_rejected() {
         let (addr, _host_blob, server_thread) = spawn_pin_server();
         let mut cfg = Config::insecure();
@@ -849,7 +849,7 @@ mod tests {
     // `connect_tokio` entry point — proving the tokio compat bridge drives the
     // same sans-IO core. Only built with `--features tokio`.
     #[test]
-    #[cfg(feature = "tokio")]
+    #[cfg(all(feature = "tokio", not(target_os = "fullrust")))]
     fn tokio_connect_auth_exec_round_trip() {
         let host_seed = fresh_seed();
         let client_seed = fresh_seed();

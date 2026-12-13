@@ -5800,17 +5800,24 @@ fn run_control_command(cmd: &str, path: &std::path::Path, cli: &Cli) -> Result<i
 /// user or root, by peer credentials, as OpenSSH's master checks.
 #[cfg(unix)]
 fn mux_peer_allowed(sock: &std::os::unix::net::UnixStream) -> bool {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(has_oscall)]
+    let uid = oscall::net::unix::peer_cred(&borrow_socket(sock))
+        .ok()
+        .map(|cred| cred.uid);
+    #[cfg(all(not(has_oscall), any(target_os = "linux", target_os = "android")))]
     let uid = {
         let mut cred: libc::ucred = unsafe { core::mem::zeroed() };
         peer_sockopt(sock, libc::SOL_SOCKET, libc::SO_PEERCRED, &mut cred).map(|()| cred.uid)
     };
-    #[cfg(any(
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
+    #[cfg(all(
+        not(has_oscall),
+        any(
+            target_vendor = "apple",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        )
     ))]
     let uid = {
         use std::os::fd::AsRawFd;
@@ -5832,12 +5839,17 @@ fn mux_peer_allowed(sock: &std::os::unix::net::UnixStream) -> bool {
         let _ = sock;
         return true;
     };
-    // SAFETY: geteuid(2) cannot fail.
-    uid.is_some_and(|u| u == 0 || u == unsafe { libc::geteuid() })
+    uid.is_some_and(|u| u == 0 || u == common::unix_sys::geteuid())
 }
 
 /// The master's process id, from the control socket's peer credentials.
-#[cfg(unix)]
+#[cfg(all(unix, has_oscall))]
+fn master_pid(sock: &std::os::unix::net::UnixStream) -> Option<i32> {
+    let cred = oscall::net::unix::peer_cred(&borrow_socket(sock)).ok()?;
+    i32::try_from(cred.pid?).ok()
+}
+
+#[cfg(all(unix, not(has_oscall)))]
 fn master_pid(sock: &std::os::unix::net::UnixStream) -> Option<i32> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
@@ -5858,7 +5870,10 @@ fn master_pid(sock: &std::os::unix::net::UnixStream) -> Option<i32> {
 
 /// `getsockopt(level, name)` on `sock` into `out`, which must be the type
 /// the option fills in, whole.
-#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[cfg(all(
+    not(has_oscall),
+    any(target_os = "linux", target_os = "android", target_vendor = "apple")
+))]
 fn peer_sockopt<T>(
     sock: &std::os::unix::net::UnixStream,
     level: libc::c_int,
@@ -7758,6 +7773,40 @@ fn set_sock_tos(_sock: &TcpStream, _tos: u32) {}
 /// `check_ifaddrs`).
 #[cfg(unix)]
 fn interface_address(ifname: &str, v4: bool) -> Option<std::net::IpAddr> {
+    let found = interface_addresses(ifname, v4)?;
+    let local = |a: &std::net::IpAddr| match a {
+        std::net::IpAddr::V4(a) => a.is_loopback(),
+        std::net::IpAddr::V6(a) => a.is_loopback() || (a.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    found
+        .iter()
+        .find(|a| !local(a))
+        .or_else(|| found.first())
+        .copied()
+}
+
+#[cfg(all(unix, has_oscall))]
+fn interface_addresses(ifname: &str, v4: bool) -> Option<Vec<std::net::IpAddr>> {
+    let mut index = None;
+    oscall::net::interfaces(|iface| {
+        if iface.is_up() && iface.name_bytes() == ifname.as_bytes() {
+            index = Some(iface.index());
+        }
+    })
+    .ok()?;
+    let index = index?;
+    let mut found = Vec::new();
+    oscall::net::interface_addrs(|addr| {
+        if addr.interface() == index && addr.addr().is_ipv4() == v4 {
+            found.push(addr.addr());
+        }
+    })
+    .ok()?;
+    Some(found)
+}
+
+#[cfg(all(unix, not(has_oscall)))]
+fn interface_addresses(ifname: &str, v4: bool) -> Option<Vec<std::net::IpAddr>> {
     let mut list: *mut libc::ifaddrs = core::ptr::null_mut();
     // SAFETY: getifaddrs fills `list`, released by freeifaddrs below.
     if unsafe { libc::getifaddrs(&mut list) } != 0 {
@@ -7792,15 +7841,7 @@ fn interface_address(ifname: &str, v4: bool) -> Option<std::net::IpAddr> {
     }
     // SAFETY: the list from getifaddrs above.
     unsafe { libc::freeifaddrs(list) };
-    let local = |a: &std::net::IpAddr| match a {
-        std::net::IpAddr::V4(a) => a.is_loopback(),
-        std::net::IpAddr::V6(a) => a.is_loopback() || (a.segments()[0] & 0xffc0) == 0xfe80,
-    };
-    found
-        .iter()
-        .find(|a| !local(a))
-        .or_else(|| found.first())
-        .copied()
+    Some(found)
 }
 
 #[cfg(not(unix))]
@@ -7837,9 +7878,6 @@ fn connect_one(
     timeout: Option<std::time::Duration>,
 ) -> std::io::Result<TcpStream> {
     if let Some(bind) = bind_address {
-        // A local source bind requires the two-step socket2-style dance,
-        // which std doesn't expose directly. Use a TcpSocket-free approach
-        // via libc on Unix; on other platforms BindAddress is unsupported.
         return connect_bound(addr, bind, timeout);
     }
     match timeout {
@@ -7848,10 +7886,8 @@ fn connect_one(
     }
 }
 
-/// Bind a local source address before connecting (`BindAddress`). Unix-only:
-/// uses libc `socket`/`bind`/`connect` since `std` has no source-address
-/// API. On non-Unix this returns an error rather than silently ignoring the
-/// directive.
+/// Bind a local source address before connecting (`BindAddress`).
+/// The standard library does not expose this step for TCP streams.
 #[cfg(unix)]
 fn connect_bound(
     addr: std::net::SocketAddr,
@@ -7860,7 +7896,6 @@ fn connect_bound(
 ) -> std::io::Result<TcpStream> {
     use std::io::Error as IoError;
     use std::net::ToSocketAddrs;
-    use std::os::unix::io::FromRawFd;
 
     // Resolve the bind address (port 0 = ephemeral) in the same family as
     // the target.
@@ -7873,6 +7908,40 @@ fn connect_bound(
                 "BindAddress {bind} has no address matching the target family"
             ))
         })?;
+
+    let stream = bind_and_connect(bind_addr, addr)?;
+    // Preserve the bound path's blocking connect and its read/write
+    // timeouts. An actual connect deadline would require polling here.
+    if let Some(t) = timeout {
+        let _ = stream.set_read_timeout(Some(t));
+        let _ = stream.set_write_timeout(Some(t));
+    }
+    Ok(stream)
+}
+
+#[cfg(all(unix, has_oscall))]
+fn bind_and_connect(
+    bind_addr: std::net::SocketAddr,
+    addr: std::net::SocketAddr,
+) -> std::io::Result<TcpStream> {
+    use oscall::net::{self, Address, Protocol, Type};
+    let target = Address::from(addr);
+    let sock = net::socket(target.family(), Type::Stream, Protocol::Tcp)?;
+    net::bind(&sock, &bind_addr.into()).map_err(|e| {
+        let e = std::io::Error::from(e);
+        std::io::Error::new(e.kind(), format!("bind {bind_addr}: {e}"))
+    })?;
+    net::connect(&sock, &target)?;
+    Ok(sock.into())
+}
+
+#[cfg(all(unix, not(has_oscall)))]
+fn bind_and_connect(
+    bind_addr: std::net::SocketAddr,
+    addr: std::net::SocketAddr,
+) -> std::io::Result<TcpStream> {
+    use std::io::Error as IoError;
+    use std::os::unix::io::FromRawFd;
 
     let domain = if addr.is_ipv4() {
         libc::AF_INET
@@ -7908,13 +7977,6 @@ fn connect_bound(
     if rc != 0 {
         return Err(IoError::last_os_error());
     }
-    // ConnectTimeout with a bound source address would need non-blocking
-    // connect + poll; we keep the simple blocking path and apply the timeout
-    // as a read/write timeout instead so a wedged peer still unblocks.
-    if let Some(t) = timeout {
-        let _ = stream.set_read_timeout(Some(t));
-        let _ = stream.set_write_timeout(Some(t));
-    }
     Ok(stream)
 }
 
@@ -7931,7 +7993,7 @@ fn connect_bound(
 
 /// Encode a `SocketAddr` into a `sockaddr_storage` byte buffer + length for
 /// the raw libc `bind`/`connect` calls.
-#[cfg(unix)]
+#[cfg(all(unix, not(has_oscall)))]
 fn sockaddr_bytes(addr: &std::net::SocketAddr) -> (Vec<u8>, libc::socklen_t) {
     match addr {
         std::net::SocketAddr::V4(v4) => {
@@ -7967,9 +8029,24 @@ fn sockaddr_bytes(addr: &std::net::SocketAddr) -> (Vec<u8>, libc::socklen_t) {
     }
 }
 
-/// Set `SO_KEEPALIVE` on a connected socket (`TCPKeepAlive`). Unix uses libc
-/// `setsockopt`; other platforms reject the directive rather than ignore it.
-#[cfg(unix)]
+#[cfg(all(unix, has_oscall))]
+fn borrow_socket(sock: &impl std::os::fd::AsFd) -> oscall::net::BorrowedSocket<'_> {
+    sock.as_fd().into()
+}
+
+#[cfg(all(windows, has_oscall))]
+fn borrow_socket(sock: &impl std::os::windows::io::AsSocket) -> oscall::net::BorrowedSocket<'_> {
+    sock.as_socket().into()
+}
+
+/// Set `SO_KEEPALIVE` on a connected socket (`TCPKeepAlive`).
+#[cfg(has_oscall)]
+fn set_so_keepalive(sock: &TcpStream, on: bool) -> Result<(), String> {
+    oscall::net::set_keepalive(&borrow_socket(sock), on)
+        .map_err(|e| format!("setsockopt(SO_KEEPALIVE): {}", std::io::Error::from(e)))
+}
+
+#[cfg(all(unix, not(has_oscall)))]
 fn set_so_keepalive(sock: &TcpStream, on: bool) -> Result<(), String> {
     use std::os::unix::io::AsRawFd;
     let val: libc::c_int = if on { 1 } else { 0 };
@@ -7993,7 +8070,7 @@ fn set_so_keepalive(sock: &TcpStream, on: bool) -> Result<(), String> {
 }
 
 /// Windows: set SO_KEEPALIVE through Winsock's setsockopt.
-#[cfg(not(unix))]
+#[cfg(all(windows, not(has_oscall)))]
 fn set_so_keepalive(sock: &TcpStream, on: bool) -> Result<(), String> {
     use std::os::windows::io::AsRawSocket;
 
@@ -8301,8 +8378,7 @@ fn spawn_dynamic_forward_listener(
 /// socket it passes back (`SCM_RIGHTS`), and wait for it to exit.
 #[cfg(unix)]
 fn proxy_fdpass_connect(cmd: &str) -> Result<TcpStream, String> {
-    use std::os::fd::{FromRawFd, OwnedFd};
-    use std::os::unix::io::AsRawFd;
+    use std::os::fd::OwnedFd;
     let (ours, theirs) = std::os::unix::net::UnixStream::pair().map_err(|e| {
         format!(
             "Could not create socketpair to communicate with proxy dialer: {}",
@@ -8321,6 +8397,40 @@ fn proxy_fdpass_connect(cmd: &str) -> Result<TcpStream, String> {
         .stdout(std::process::Stdio::from(OwnedFd::from(theirs_out)))
         .spawn()
         .map_err(|e| format!("{shell}: {}", common::io_reason(&e)))?;
+    let socket = receive_proxy_socket(ours);
+    let _ = child.wait();
+    let Some(socket) = socket else {
+        eprintln!("proxy dialer did not pass back a connection");
+        return Err(String::new());
+    };
+    Ok(socket)
+}
+
+#[cfg(all(unix, has_oscall))]
+fn receive_proxy_socket(ours: std::os::unix::net::UnixStream) -> Option<TcpStream> {
+    use oscall::{io::IoSliceMut, net};
+    let mut byte = [0u8; 1];
+    let mut handles = [None];
+    loop {
+        match net::unix::recv_with_handles(
+            &borrow_socket(&ours),
+            &mut [IoSliceMut::new(&mut byte)],
+            &mut handles,
+            net::RecvFlags::empty(),
+        ) {
+            // The descriptor is owned and already marked close-on-exec.
+            Ok(msg) if msg.len == 1 => {
+                return Some(net::OwnedSocket::from(handles[0].take()?).into());
+            }
+            Err(e) if e.kind() == oscall::ErrorKind::Interrupted => continue,
+            _ => return None,
+        }
+    }
+}
+
+#[cfg(all(unix, not(has_oscall)))]
+fn receive_proxy_socket(ours: std::os::unix::net::UnixStream) -> Option<TcpStream> {
+    use std::os::fd::{AsRawFd, FromRawFd};
     // One byte of data, one descriptor (OpenSSH's mm_receive_fd).
     let mut byte = [0u8; 1];
     let mut iov = libc::iovec {
@@ -8357,18 +8467,12 @@ fn proxy_fdpass_connect(cmd: &str) -> Result<TcpStream, String> {
         break Some(unsafe {
             core::ptr::read_unaligned(libc::CMSG_DATA(cmsg) as *const libc::c_int)
         });
-    };
-    drop(ours);
-    let _ = child.wait();
-    let Some(fd) = fd else {
-        eprintln!("proxy dialer did not pass back a connection");
-        return Err(String::new());
-    };
+    }?;
     // SAFETY: the descriptor the dialer passed is ours now.
     let sock = unsafe { TcpStream::from_raw_fd(fd) };
     // SAFETY: fcntl on our own descriptor.
     unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    Ok(sock)
+    Some(sock)
 }
 
 /// `n` random bytes (an X11 cookie), from the OS RNG only: a credential
@@ -8953,6 +9057,87 @@ mod knock_support {
             }
             write_private(&path, &out);
         }
+    }
+}
+
+#[cfg(all(test, has_oscall))]
+mod socket_tests {
+    use super::*;
+
+    #[test]
+    fn keepalive_toggles_on_an_existing_stream() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        for on in [true, false] {
+            set_so_keepalive(&stream, on).unwrap();
+            assert_eq!(oscall::net::keepalive(&borrow_socket(&stream)).unwrap(), on);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bound_tcp_preserves_source_family_and_io_timeouts() {
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        for timeout in [None, Some(Duration::from_secs(2))] {
+            let stream = connect_from(addr, (Some("127.0.0.1"), Some("missing")), timeout).unwrap();
+            let (_, from) = listener.accept().unwrap();
+            assert_eq!(from, stream.local_addr().unwrap());
+            assert_eq!(from.ip(), addr.ip());
+            assert_eq!(stream.read_timeout().unwrap(), timeout);
+            assert_eq!(stream.write_timeout().unwrap(), timeout);
+        }
+        let err = connect_bound(addr, "::1", None).unwrap_err();
+        assert!(err.to_string().contains("matching the target family"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bind_interface_finds_the_loopback_address() {
+        let mut name = None;
+        oscall::net::interfaces(|iface| {
+            if iface.is_up() && iface.is_loopback() {
+                name = iface.name().map(str::to_owned);
+            }
+        })
+        .unwrap();
+        assert!(
+            interface_address(&name.unwrap(), true)
+                .unwrap()
+                .is_loopback()
+        );
+        assert!(interface_address("no-such-interface", true).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_socket_identifies_the_peer() {
+        let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert!(mux_peer_allowed(&ours));
+        #[cfg(target_os = "linux")]
+        assert_eq!(master_pid(&ours), Some(std::process::id() as i32));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proxy_receives_a_connected_socket() {
+        use oscall::{io::IoSlice, net};
+        use std::os::fd::AsFd;
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stream = TcpStream::connect(addr).unwrap();
+        net::unix::send_with_handles(
+            &borrow_socket(&theirs),
+            &[IoSlice::new(b".")],
+            &[stream.as_fd().into()],
+            net::SendFlags::empty(),
+        )
+        .unwrap();
+        drop(stream);
+        let received = receive_proxy_socket(ours).unwrap();
+        assert_eq!(received.peer_addr().unwrap(), addr);
     }
 }
 

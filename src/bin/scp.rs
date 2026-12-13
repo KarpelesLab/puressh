@@ -1004,6 +1004,47 @@ mod tests {
         parse_args(&v)
     }
 
+    #[cfg(all(unix, feature = "server"))]
+    #[test]
+    fn inplace_overwrite_requires_the_correct_final_size() {
+        use super::transfer::{download, upload};
+        use purecrypto::rng::{OsRng, RngCore};
+        use puressh::sftp::{SftpClient, SftpServerOptions, SftpServerSession};
+        use std::fs;
+        use std::os::unix::net::UnixStream;
+
+        let dir = std::env::temp_dir().join(format!("puressh-scp-{:016x}", OsRng.next_u64()));
+        fs::create_dir(&dir).unwrap();
+        let local = dir.join("local");
+        let remote = dir.join("remote");
+        let (a, b) = UnixStream::pair().unwrap();
+        let opts = SftpServerOptions::new(&dir)
+            .with_max_set_len(4)
+            .with_max_handles(1);
+        let server = std::thread::spawn(move || SftpServerSession::new(opts).run(b).unwrap());
+        let mut sftp = SftpClient::new(a).unwrap();
+        let opts = parse(&["-q", "local", "host:remote"]).unwrap().xfer;
+        fs::write(&local, b"short").unwrap();
+        // No resize is needed for a new file, even above the server's limit.
+        upload(&mut sftp, &local, b"remote", &opts).unwrap();
+        assert_eq!(fs::read(&remote).unwrap(), b"short");
+        fs::write(&remote, b"long-old-content").unwrap();
+        let err = upload(&mut sftp, &local, b"remote", &opts).unwrap_err();
+        assert!(err.contains("resize remote"), "{err}");
+        // A failed resize must also close the sole handle.
+        for bytes in [b"tiny".as_slice(), b""] {
+            fs::write(&local, bytes).unwrap();
+            upload(&mut sftp, &local, b"remote", &opts).unwrap();
+            assert_eq!(fs::read(&remote).unwrap(), bytes);
+            fs::write(&local, b"long-old-content").unwrap();
+            download(&mut sftp, b"remote", &local, &opts).unwrap();
+            assert_eq!(fs::read(&local).unwrap(), bytes);
+        }
+        drop(sftp);
+        server.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn protocol_flags_match_openssh() {
         assert_eq!(

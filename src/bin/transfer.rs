@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use puressh::sftp::{
-    Attrs, FXF_APPEND, FXF_CREAT, FXF_READ, FXF_TRUNC, FXF_WRITE, SftpClient, SftpError,
-};
+use puressh::sftp::{Attrs, FXF_CREAT, FXF_READ, FXF_TRUNC, FXF_WRITE, SftpClient, SftpError};
 
 /// `ssh` invocation shared by scp and sftp: the program (`-S`) and the
 /// options passed through from their own command line.
@@ -1118,7 +1116,14 @@ fn download_at<T: Read + Write>(
     let mut file = Limited::new(io::BufWriter::new(file), opts.limit);
     if opts.resume {
         use std::io::Seek;
-        let _ = file.inner.seek(io::SeekFrom::Start(start));
+        if let Err(e) = file.inner.seek(io::SeekFrom::Start(start)) {
+            let _ = sftp.close(&h);
+            return Err(format!(
+                "seek local \"{}\": {}",
+                local.display(),
+                strerror(&e)
+            ));
+        }
     }
     let name = String::from_utf8_lossy(remote_basename(remote)).into_owned();
     let mut meter = Progress::new(&name, total, start, opts.progress);
@@ -1131,10 +1136,19 @@ fn download_at<T: Read + Write>(
         Some(err) => format!("write local \"{}\": {err}", local.display()),
         None => format!("read remote \"{shown}\" : {}", fx2txt(&e)),
     })?;
-    meter.finish(start + n);
     if opts.inplace {
-        let _ = file.inner.get_ref().set_len(start + n);
+        // A longer pre-existing file still has its old tail. Devices
+        // (e.g. /dev/null) do not have a file length to adjust.
+        let dst = file.inner.get_ref();
+        let md = dst
+            .metadata()
+            .map_err(|e| format!("stat local \"{}\": {}", local.display(), strerror(&e)))?;
+        if md.is_file() && md.len() != start + n {
+            dst.set_len(start + n)
+                .map_err(|e| format!("resize local \"{}\": {}", local.display(), strerror(&e)))?;
+        }
     }
+    meter.finish(start + n);
     drop(file);
     apply_local_attrs(local, &attrs, opts.preserve);
     Ok(())
@@ -1227,17 +1241,16 @@ fn upload_at<T: Read + Write>(
     } else {
         FXF_WRITE | FXF_CREAT | FXF_TRUNC
     };
-    let _ = FXF_APPEND;
     let mut file = std::fs::File::open(local)
         .map_err(|e| format!("open local \"{shown}\": {}", strerror(&e)))?;
-    let h = sftp
-        .open(remote, flags, local_attrs(&md, false))
-        .map_err(|e| format!("dest open \"{remote_shown}\": {}", fx2txt(&e)))?;
     if start > 0 {
         use std::io::Seek;
         file.seek(io::SeekFrom::Start(start))
             .map_err(|e| format!("{shown}: {e}"))?;
     }
+    let h = sftp
+        .open(remote, flags, local_attrs(&md, false))
+        .map_err(|e| format!("dest open \"{remote_shown}\": {}", fx2txt(&e)))?;
     let mut src = Limited::new(io::BufReader::new(file), opts.limit);
     let name = local
         .file_name()
@@ -1247,18 +1260,25 @@ fn upload_at<T: Read + Write>(
     let res = sftp.write_from(&h, start, opts.chunk, opts.depth, &mut src, |n| {
         meter.update(start + n)
     });
-    if opts.inplace
+    // A server can limit FSETSTAT independently of WRITE. Skip it when
+    // the handle already has the right length. If the length is unknown,
+    // require a successful resize before reporting a complete copy.
+    let resize = if opts.inplace
         && let Ok(n) = &res
+        && sftp.fstat(&h).ok().and_then(|a| a.size) != Some(start + n)
     {
         let mut size = Attrs::default();
         size.size = Some(start + n);
-        let _ = sftp.fsetstat(&h, size);
-    }
+        sftp.fsetstat(&h, size)
+    } else {
+        Ok(())
+    };
     let close = sftp.close(&h);
     let n = res.map_err(|e| match &src.error {
         Some(err) => format!("read local \"{shown}\": {err}"),
         None => format!("write remote \"{remote_shown}\": {}", fx2txt(&e)),
     })?;
+    resize.map_err(|e| format!("resize remote \"{remote_shown}\": {}", fx2txt(&e)))?;
     close.map_err(|e| format!("close remote: {}", fx2txt(&e)))?;
     meter.finish(start + n);
     if opts.preserve {

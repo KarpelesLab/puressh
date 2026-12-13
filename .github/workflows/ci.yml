@@ -456,11 +456,11 @@ jobs:
       - name: Build no_std + alloc on MSRV
         run: cargo build --no-default-features --features alloc
 
-      - name: Build all module features, no std, on MSRV
+      - name: Build client and server without defaults on MSRV
         run: cargo build --no-default-features --features "alloc,client,server"
 
   no_std:
-    name: no_std builds
+    name: Reduced feature builds and tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -474,8 +474,17 @@ jobs:
       - name: Build no_std + alloc (no std)
         run: cargo build --no-default-features --features alloc
 
-      - name: Build with all module features but no std
+      - name: Build no_std with allocation and compression
+        run: cargo build --no-default-features --features "alloc,compress"
+
+      - name: Build client and server without defaults
         run: cargo build --no-default-features --features "alloc,client,server"
+
+      - name: Test alloc only
+        run: cargo test --all-targets --no-default-features --features alloc
+
+      - name: Test server without client
+        run: cargo test --all-targets --no-default-features --features server
 
       # `nix` comes with the `server` and `agent` features only: the default
       # (client) build, binaries included, must not pull it in.
@@ -510,6 +519,13 @@ jobs:
              -lpthread -ldl -lm -o ffi_smoke
           ./ffi_smoke
 
+      - name: Link both C examples
+        run: |
+          for demo in agent_demo sftp_demo; do
+            cc "examples/c/$demo.c" -I include target/release/libpuressh.a \
+               -lpthread -ldl -lm -o "$demo"
+          done
+
   docs:
     name: Docs build (warnings denied)
     runs-on: ubuntu-latest
@@ -523,6 +539,9 @@ jobs:
 
       - name: Cache
         uses: Swatinem/rust-cache@v2
+
+      - name: cargo doc --no-deps
+        run: cargo doc --no-deps
 
       - name: cargo doc --no-deps --all-features
         run: cargo doc --no-deps --all-features

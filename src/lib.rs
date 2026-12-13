@@ -28,8 +28,8 @@
 
 //! puressh — a pure-Rust SSH (Secure Shell) protocol library.
 //!
-//! Built on [`purecrypto`] for all cryptographic primitives, with no
-//! foreign code in the dependency tree.
+//! The protocol core uses [`purecrypto`] for all cryptographic primitives.
+//! Platform I/O and optional provider interfaces require the `std` feature.
 //!
 //! The public API comes in three tiers:
 //!

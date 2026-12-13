@@ -467,6 +467,8 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabihf
 
       - name: Cache
         uses: Swatinem/rust-cache@v2
@@ -474,8 +476,8 @@ jobs:
       - name: Build no_std + alloc (no std)
         run: cargo build --no-default-features --features alloc
 
-      - name: Build no_std with allocation and compression
-        run: cargo build --no-default-features --features "alloc,compress"
+      - name: Build no_std with allocation and compression on bare metal
+        run: cargo build --lib --no-default-features --features "alloc,compress" --target thumbv7em-none-eabihf
 
       - name: Build client and server without defaults
         run: cargo build --no-default-features --features "alloc,client,server"
@@ -485,6 +487,15 @@ jobs:
 
       - name: Test server without client
         run: cargo test --all-targets --no-default-features --features server
+
+      - name: Check platform dependencies
+        run: |
+          cargo tree -e normal --prefix none --no-default-features --features alloc,compress > core-deps
+          cargo tree -e normal --prefix none --target x86_64-pc-windows-msvc > windows-deps
+          if grep -E '^(oscall|libc) v' core-deps || grep '^libc v' windows-deps; then
+            echo "::error::Unexpected OS dependency in the protocol core or Windows client"
+            exit 1
+          fi
 
       # `nix` comes with the `server` and `agent` features only: the default
       # (client) build, binaries included, must not pull it in.

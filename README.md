@@ -8,11 +8,9 @@
 A pure-Rust [SSH](https://datatracker.ietf.org/doc/html/rfc4251) (Secure Shell)
 protocol library and CLI suite, in the spirit of [libssh](https://www.libssh.org/),
 built on [`purecrypto`](https://crates.io/crates/purecrypto) for every
-cryptographic primitive. No C dependencies and no FFI in the dependency tree.
-`unsafe` appears in the library only where it talks to foreign code: the
-optional `ffi` feature (the C ABI surface) and the `security-key` and `pkcs11`
-modules, which load a FIDO provider or a PKCS#11 module at run time. With
-those three features off, the crate is `#![forbid(unsafe_code)]`.
+cryptographic primitive. The library confines `unsafe` to its optional C ABI,
+the FIDO and PKCS#11 provider interfaces and Windows named pipes. It forbids
+`unsafe` when these interfaces are disabled.
 
 > **Status: functional, pre-1.0.** Client, server, SFTP, SCP, port/agent/X11
 > and Unix-socket (StreamLocal) forwarding, `known_hosts`, and `ssh_config`
@@ -101,8 +99,8 @@ cargo add puressh --features server
 
 ## Goals
 
-- **Pure Rust, no FFI deps.** Crypto comes from `purecrypto`; networking comes
-  from `std::net`. Nothing links C.
+- **Pure Rust protocol and cryptography.** The protocol core uses
+  `purecrypto` and needs no system crypto library.
 - **`no_std` friendly.** The protocol core (packet codec, KEX, cipher/MAC
   adapters, key parsing) builds without `std`; only the convenience I/O and the
   client/server/CLI layers require it.
@@ -160,11 +158,16 @@ cargo add puressh --features server
 | `mio`          | no      | Native readiness frontend (`MioClient`) for a `mio`-style `Poll` loop; no `mio` dependency in the library |
 | `ffi`          | no      | C ABI surface (`pcssh_*`); implies `client` + `multichannel` |
 
-The default build is a client library and does not depend on `nix`: the
-client is sans-IO underneath, and the blocking frontend sticks to `std`.
-`server` and `agent` are opt-in and bring `nix` with them on Unix. A custom transport can let
-`SharedClient` wait for input without holding its lock by implementing
-`Transport::split_reader`.
+The default client builds without `nix`. On Unix, `server` and `agent` add it.
+On supported Linux, macOS and Windows targets, the tools use `oscall` for
+operations such as reading terminal dimensions and configuring sockets.
+Unix builds with `std` still use `libc` for the public
+`encode_termios_modes(&libc::termios)` API, terminal control, user database
+lookups and platform-specific calls. Neither `libc` nor `oscall` is needed
+by the `no_std` protocol core.
+
+A custom transport can implement `Transport::split_reader` so that
+`SharedClient` can wait for input without holding its lock.
 
 Disable defaults for `no_std`:
 
@@ -276,6 +279,20 @@ latter signed by a post-quantum CA). `ssh` offers no other key; `sshd` refuses a
 other before looking it up and leaves the rest out of `server-sig-algs`. Set
 globally in `sshd_config`, a `Match` block cannot loosen it. Library servers
 get the same through `server::Config::pubkey_post_quantum_only`.
+
+### Copying files with `sftp` and `scp`
+
+The `sftp` command `cp source destination` needs the server's `copy-data`
+extension and permission to create a temporary file in the destination
+directory. It closes the copy before renaming it into place. Replacing
+an existing destination requires `posix-rename@openssh.com`. Other hard
+links to the old destination keep their original contents.
+
+On Unix, recursive SFTP transfers and glob matches preserve filename bytes
+even when they are invalid UTF-8. This includes `scp` in its default SFTP
+mode. Typed commands and batch files still expect UTF-8. Use a wildcard or
+copy the parent directory to transfer such names. The legacy SCP protocol
+selected with `scp -O` has separate filename restrictions.
 
 ### Where the client tools keep your files (`~/.ssh` or XDG)
 

@@ -161,18 +161,21 @@ cargo add puressh --features server
 The default client builds without `nix`. On Unix, `server` and `agent` add it.
 On supported Linux, macOS and Windows targets, the tools use `oscall` for
 operations such as reading terminal dimensions and configuring sockets.
-Unix builds with `std` still use `libc` for the public
-`encode_termios_modes(&libc::termios)` API, terminal control, user database
-lookups and platform-specific calls. Neither `libc` nor `oscall` is needed
-by the `no_std` protocol core.
+Linux and macOS clients also use `oscall` for prompt echo, descriptor
+redirection and session creation where supported. Unix builds with `std`
+still use `libc` for the public `encode_termios_modes(&libc::termios)` API,
+raw terminal mode and platform-specific calls. Hosted Linux keeps system
+account lookups so configured NSS providers work. Neither `libc` nor
+`oscall` is needed by the `no_std` protocol core.
 
 For a static Linux client with the [FullRust](https://github.com/KarpelesLab/fullrust)
 toolchain, select the target explicitly, for example with
 `cargo +fullrust-1.99 build --target x86_64-unknown-linux-fullrust --bin ssh`.
 The Rust dependency tree for this target excludes `libc`. When a FIDO or
 PKCS#11 provider is requested, `dlsym` loads it through the system loader.
-FullRust currently supports terminal sizing but leaves the local terminal
-in its existing mode, so interactive input can echo. The Unix-only
+FullRust reads local accounts from `/etc/passwd` and disables terminal echo
+for secret prompts. Interactive SSH sessions still leave the terminal in
+cooked mode, so input can echo locally. The Unix-only
 `sshd` and `ssh-agent` daemons are unavailable on this target.
 
 A custom transport can implement `Transport::split_reader` so that

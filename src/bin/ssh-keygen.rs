@@ -36,7 +36,7 @@ use std::os::unix::fs::OpenOptionsExt;
 #[path = "fingerprint.rs"]
 #[allow(dead_code)] // ssh shares it, using more of it
 mod fingerprint;
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "fullrust"))]
 #[path = "unix_sys.rs"]
 mod unix_sys;
 use std::path::Path;
@@ -546,21 +546,20 @@ fn read_passphrase_interactive(prompt: &str) -> Result<Zeroizing<String>, String
     eprint!("{prompt}");
     let _ = std::io::stderr().flush();
 
-    #[cfg(unix)]
-    {
-        if let Some(out) =
-            read_passphrase_no_echo_unix().map_err(|e| format!("read passphrase: {e}"))?
-        {
-            return Ok(out);
-        }
+    let stdin = std::io::stdin();
+    #[cfg(any(unix, target_os = "fullrust"))]
+    let guard = unix_sys::EchoGuard::disable(&stdin);
+    #[cfg(any(unix, target_os = "fullrust"))]
+    let quiet = guard.is_some();
+    #[cfg(not(any(unix, target_os = "fullrust")))]
+    let quiet = false;
+    if !quiet {
+        eprintln!();
+        eprintln!("(warning: terminal echo could not be disabled; passphrase will be visible)");
     }
-
-    // Non-Unix or non-tty: announce the echo gap once, then read with echo.
-    eprintln!();
-    eprintln!("(warning: terminal echo could not be disabled; passphrase will be visible)");
     let mut s = String::new();
     let mut byte = [0u8; 1];
-    let mut stdin = std::io::stdin();
+    let mut stdin = stdin.lock();
     let max_len = 4096usize;
     loop {
         let n = stdin
@@ -576,6 +575,9 @@ fn read_passphrase_interactive(prompt: &str) -> Result<Zeroizing<String>, String
         if s.len() > max_len {
             break;
         }
+    }
+    if quiet {
+        eprintln!();
     }
     Ok(Zeroizing::new(s))
 }
@@ -601,57 +603,6 @@ fn read_new_passphrase_confirmed(prompt: &str) -> Result<Zeroizing<String>, Stri
         }
         eprintln!("Passphrases do not match.  Try again.");
     }
-}
-
-#[cfg(unix)]
-fn read_passphrase_no_echo_unix() -> std::io::Result<Option<Zeroizing<String>>> {
-    use std::os::unix::io::AsRawFd;
-    let fd = std::io::stdin().as_raw_fd();
-    // SAFETY: zero-init is the documented way to allocate termios.
-    let mut term: libc::termios = unsafe { core::mem::zeroed() };
-    // SAFETY: fd valid (stdin), term writable.
-    if unsafe { libc::tcgetattr(fd, &mut term as *mut _) } != 0 {
-        return Ok(None);
-    }
-    let original = term;
-
-    struct EchoGuard {
-        fd: libc::c_int,
-        original: libc::termios,
-    }
-    impl Drop for EchoGuard {
-        fn drop(&mut self) {
-            // SAFETY: original captured from a successful tcgetattr.
-            unsafe { libc::tcsetattr(self.fd, libc::TCSANOW, &self.original) };
-        }
-    }
-
-    term.c_lflag &= !libc::ECHO;
-    // SAFETY: term valid (derived via tcgetattr).
-    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &term) } != 0 {
-        return Ok(None);
-    }
-    let _guard = EchoGuard { fd, original };
-
-    let mut s = String::new();
-    let mut byte = [0u8; 1];
-    let mut stdin = std::io::stdin();
-    let max_len = 4096usize;
-    loop {
-        let n = stdin.read(&mut byte)?;
-        if n == 0 || byte[0] == b'\n' {
-            break;
-        }
-        if byte[0] == b'\r' {
-            continue;
-        }
-        s.push(byte[0] as char);
-        if s.len() > max_len {
-            break;
-        }
-    }
-    eprintln!();
-    Ok(Some(Zeroizing::new(s)))
 }
 
 fn algorithm_label(pk: &PublicKey) -> &'static str {
@@ -761,9 +712,9 @@ fn default_key_file(args: &Args) -> Result<String, String> {
         };
         return Ok(file.display().to_string());
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "fullrust"))]
     let home = unix_sys::passwd_entry(unix_sys::getuid()).map(|(_, dir)| dir);
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, target_os = "fullrust")))]
     let home = std::env::var("USERPROFILE").ok();
     let home = home.ok_or("cannot determine the home directory")?;
     Ok(format!("{home}/.ssh/{name}"))
@@ -1186,9 +1137,9 @@ fn run_fingerprint(args: &Args) -> Result<i32, String> {
 
 /// `user@host`, the default key comment and RFC 4716 "converted by".
 fn user_at_host() -> String {
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "fullrust"))]
     let pw = unix_sys::passwd_entry(unix_sys::getuid()).map(|(name, _)| name);
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, target_os = "fullrust")))]
     let pw: Option<String> = None;
     let user = pw
         .or_else(|| std::env::var("USER").ok())
@@ -3223,6 +3174,30 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(has_oscall, not(windows)))]
+    #[test]
+    fn prompt_restores_terminal_echo() {
+        use oscall::io::unix::{pty, termios};
+        let (_master, slave) = pty::openpty(None, None).unwrap();
+        let tty = fs::File::from(std::os::fd::OwnedFd::from(slave));
+        let mut settings = termios::tcgetattr(&tty).unwrap();
+        for echo in [true, false] {
+            if echo {
+                settings.c_lflag |= termios::ECHO;
+            } else {
+                settings.c_lflag &= !termios::ECHO;
+            }
+            termios::tcsetattr(&tty, termios::TCSANOW, &settings).unwrap();
+            let before = termios::tcgetattr(&tty).unwrap();
+            {
+                let _guard = unix_sys::EchoGuard::disable(&tty).unwrap();
+                let quiet = termios::tcgetattr(&tty).unwrap();
+                assert_eq!(quiet.c_lflag, before.c_lflag & !termios::ECHO);
+            }
+            assert_eq!(termios::tcgetattr(&tty).unwrap(), before);
+        }
+    }
 
     #[test]
     fn rsa_1024_is_rejected_before_writing() {

@@ -38,7 +38,7 @@ use puressh::client::{HostKeyPolicy, KnownHostsPolicy, TofuAction};
 use puressh::key::PrivateKey;
 use puressh::known_hosts::KnownHosts;
 
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "fullrust"))]
 #[path = "unix_sys.rs"]
 pub mod unix_sys;
 
@@ -95,7 +95,7 @@ pub fn resolve_user(cli_user: Option<&str>, user_in_host: Option<&str>) -> Resul
 /// for our uid ($USER is not set in many containers and services), else
 /// `$USER` / `$LOGNAME` (`%USERNAME%` on Windows).
 pub fn local_user_name() -> Option<String> {
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "fullrust"))]
     if let Some((name, _)) = unix_sys::passwd_entry(unix_sys::getuid()) {
         return Some(name);
     }
@@ -275,44 +275,40 @@ fn relayed_answer(prompt: &str, secret: bool) -> Option<std::io::Result<Zeroizin
 /// A handle on the controlling terminal for interactive prompts (host-key
 /// confirmation, passwords, keyboard-interactive answers).
 ///
-/// On Unix this is `/dev/tty` opened read+write — **not** stdin/stderr — so a
+/// Unix and FullRust open `/dev/tty` for reading and writing. This way
 /// redirected stdin (`ssh host < data`, `yes | ssh …`, a CI job) can never
 /// answer a prompt by accident, and a hostile server offering `password`
 /// auth cannot harvest whatever the first lines of the user's stdin data
 /// happen to be. This mirrors OpenSSH's `readpass.c`, which opens `/dev/tty`
 /// and fails closed when it cannot.
 ///
-/// On non-Unix platforms there is no `/dev/tty`; we fall back to stdin +
-/// stderr, but only when stdin is actually a terminal.
+/// Other platforms use stdin and stderr only when stdin is a terminal.
 struct PromptTty {
+    #[cfg(any(unix, target_os = "fullrust"))]
+    input: std::fs::File,
+    #[cfg(not(any(unix, target_os = "fullrust")))]
     input: Box<dyn Read>,
     output: Box<dyn Write>,
-    /// Raw descriptor of the terminal, for `termios` echo control.
-    #[cfg(unix)]
-    fd: libc::c_int,
 }
 
 /// Open the controlling terminal for prompting. Returns `None` when there is
 /// none (daemonised, stdin redirected on non-Unix, `setsid` without a tty…);
 /// callers must treat that as "cannot ask" and fail closed.
 fn open_prompt_tty() -> Option<PromptTty> {
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "fullrust"))]
     {
-        use std::os::unix::io::AsRawFd;
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open("/dev/tty")
             .ok()?;
         let output = file.try_clone().ok()?;
-        let fd = file.as_raw_fd();
         Some(PromptTty {
-            input: Box::new(file),
+            input: file,
             output: Box::new(output),
-            fd,
         })
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, target_os = "fullrust")))]
     {
         use std::io::IsTerminal;
         if !std::io::stdin().is_terminal() {
@@ -500,36 +496,10 @@ fn read_one_line(r: &mut dyn Read, buf: &mut String, max_len: usize) -> std::io:
 /// guard, even if the read fails or panics. Should `tcgetattr`/`tcsetattr`
 /// fail (it should not on `/dev/tty`), the read proceeds with echo after a
 /// one-line warning rather than silently exposing the secret.
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "fullrust"))]
 fn read_secret_line(tty: &mut PromptTty) -> std::io::Result<Zeroizing<String>> {
-    let fd = tty.fd;
-    // SAFETY: zero-init is the documented way to allocate a termios
-    // struct before tcgetattr fills it in.
-    let mut term: libc::termios = unsafe { core::mem::zeroed() };
-    // SAFETY: `fd` is the open `/dev/tty` descriptor owned by `tty`;
-    // `term` is a writable termios.
-    let got = unsafe { libc::tcgetattr(fd, &mut term as *mut _) } == 0;
-    let original = term;
-
-    // Drop guard restores echo even on panic/early-return.
-    struct EchoGuard {
-        fd: libc::c_int,
-        original: libc::termios,
-    }
-    impl Drop for EchoGuard {
-        fn drop(&mut self) {
-            // SAFETY: we captured the original termios just above; the fd
-            // outlives this guard (it belongs to the enclosing `PromptTty`).
-            unsafe { libc::tcsetattr(self.fd, libc::TCSANOW, &self.original) };
-        }
-    }
-
-    term.c_lflag &= !libc::ECHO;
-    // SAFETY: `term` is a valid termios value derived from `tcgetattr`,
-    // with only ECHO cleared.
-    let no_echo = got && unsafe { libc::tcsetattr(fd, libc::TCSANOW, &term) } == 0;
-    let _guard = no_echo.then_some(EchoGuard { fd, original });
-    if !no_echo {
+    let guard = unix_sys::EchoGuard::disable(&tty.input);
+    if guard.is_none() {
         let _ = writeln!(
             tty.output,
             "\n(warning: terminal echo could not be disabled; input will be visible)"
@@ -537,7 +507,7 @@ fn read_secret_line(tty: &mut PromptTty) -> std::io::Result<Zeroizing<String>> {
     }
 
     let mut buf = String::new();
-    let res = read_one_line(&mut tty.input, &mut buf, 4096);
+    let res = read_one_line(&mut &tty.input, &mut buf, 4096);
     // Print the missing newline so subsequent output doesn't run into
     // the prompt line.
     let _ = tty.output.write_all(b"\n");
@@ -566,7 +536,7 @@ fn read_secret_line(tty: &mut PromptTty) -> std::io::Result<Zeroizing<String>> {
 }
 
 /// Other platforms: no way to clear echo, so warn and read with echo.
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(any(unix, windows, target_os = "fullrust")))]
 fn read_secret_line(tty: &mut PromptTty) -> std::io::Result<Zeroizing<String>> {
     let _ = writeln!(
         tty.output,

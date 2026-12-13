@@ -2911,7 +2911,7 @@ fn run() -> Result<i32, String> {
         common::log_to_file(path)?;
     }
     // `-n` (and `-f`): stdin from /dev/null.
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "fullrust"))]
     if cli.stdin_null {
         let null = std::fs::File::open("/dev/null").map_err(|e| format!("/dev/null: {e}"))?;
         common::unix_sys::dup2(&null, 0).map_err(|e| format!("-n: {e}"))?;
@@ -3032,7 +3032,7 @@ fn run() -> Result<i32, String> {
     }
     if (cfg_block.stdin_null == Some(true) || cli.fork_after_auth) && !cli.stdin_null {
         cli.stdin_null = true;
-        #[cfg(unix)]
+        #[cfg(any(unix, target_os = "fullrust"))]
         {
             let null = std::fs::File::open("/dev/null").map_err(|e| format!("/dev/null: {e}"))?;
             common::unix_sys::dup2(&null, 0).map_err(|e| format!("StdinNull: {e}"))?;
@@ -5058,8 +5058,7 @@ fn fork_to_background() -> Result<(), String> {
         -1 => Err(format!("fork: {}", std::io::Error::last_os_error())),
         0 => {
             drop(rd);
-            // SAFETY: setsid() in the child; failure is harmless.
-            unsafe { libc::setsid() };
+            common::unix_sys::detach_session();
             if let Ok(mut g) = BACKGROUND_READY.lock() {
                 *g = Some(wr);
             }
@@ -5237,13 +5236,13 @@ impl Tokens {
         cfg: &puressh::config::ClientOptions,
         cli: &Cli,
     ) -> Self {
-        #[cfg(unix)]
+        #[cfg(any(unix, target_os = "fullrust"))]
         let (uid, pw_home) = {
             let uid = common::unix_sys::getuid();
             let home = common::unix_sys::passwd_entry(uid).map(|(_, dir)| dir);
             (uid.to_string(), home)
         };
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, target_os = "fullrust")))]
         let (uid, pw_home) = (String::new(), None::<String>);
         let home = pw_home
             .or_else(|| std::env::var("HOME").ok())
@@ -6619,8 +6618,7 @@ fn daemonize_master(
             // --- Daemon master process ---
             // New session: detach from the controlling terminal so the master
             // is not killed when the launching shell / terminal goes away.
-            // SAFETY: setsid(2) has no preconditions.
-            let _ = unsafe { libc::setsid() };
+            common::unix_sys::detach_session();
             // An `ssh -f` parent waits on the launcher, not on this daemon.
             if let Ok(mut g) = BACKGROUND_READY.lock() {
                 g.take();
@@ -6679,21 +6677,14 @@ fn daemonize_master(
 /// neither reads from nor writes to the launcher's terminal.
 #[cfg(unix)]
 fn detach_stdio() {
-    use std::os::fd::AsRawFd;
     if let Ok(devnull) = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/null")
     {
-        let fd = devnull.as_raw_fd();
-        // dup2 over 0/1/2. SAFETY: bin is outside the lib's forbid(unsafe);
-        // these are plain POSIX dup2 calls on a valid fd.
-        unsafe {
-            libc::dup2(fd, 0);
-            libc::dup2(fd, 1);
-            libc::dup2(fd, 2);
+        for fd in 0..=2 {
+            let _ = common::unix_sys::dup2(&devnull, fd);
         }
-        // `devnull` (and its fd) drops here; the dup'd 0/1/2 stay open.
     }
 }
 
@@ -7436,10 +7427,26 @@ fn run_session(
     Ok(stream.and_then(|s| s.exit_status()).unwrap_or(255))
 }
 
+/// Terminal size on stdin, including pixel dimensions when available.
+#[cfg(all(has_oscall, not(windows)))]
+fn query_window_size() -> (u32, u32, u32, u32) {
+    oscall::io::stdin()
+        .and_then(|input| oscall::io::unix::termios::tcgetwinsize(input).ok())
+        .filter(|ws| ws.ws_col > 0 && ws.ws_row > 0)
+        .map_or((80, 24, 0, 0), |ws| {
+            (
+                ws.ws_col.into(),
+                ws.ws_row.into(),
+                ws.ws_xpixel.into(),
+                ws.ws_ypixel.into(),
+            )
+        })
+}
+
 /// Query the local terminal's size via `TIOCGWINSZ` on fd 0. Returns
 /// `(cols, rows, px_w, px_h)`. Falls back to `(80, 24, 0, 0)` if the
 /// ioctl fails.
-#[cfg(unix)]
+#[cfg(all(unix, not(has_oscall)))]
 fn query_window_size() -> (u32, u32, u32, u32) {
     let mut ws: libc::winsize = unsafe { core::mem::zeroed() };
     let ok = unsafe { libc::ioctl(0, libc::TIOCGWINSZ, &mut ws) } == 0;
@@ -7463,23 +7470,13 @@ fn query_window_size() -> (u32, u32, u32, u32) {
     common::console_window_size().map_or((80, 24, 0, 0), |(c, r)| (c, r, 0, 0))
 }
 
-#[cfg(target_os = "fullrust")]
-fn query_window_size() -> (u32, u32, u32, u32) {
-    oscall::io::stdin()
-        .and_then(|input| oscall::io::terminal_size(input).ok())
-        .filter(|size| size.columns() > 0 && size.rows() > 0)
-        .map_or((80, 24, 0, 0), |size| {
-            (size.columns().into(), size.rows().into(), 0, 0)
-        })
-}
-
 /// The local terminal's raw-mode guard for a PTY session.
 #[cfg(unix)]
 type LocalRawGuard = common::TermiosRawGuard;
 /// The local terminal's raw-mode guard for a PTY session.
 #[cfg(windows)]
 type LocalRawGuard = common::ConsoleRawGuard;
-// oscall 0.1.8 can query a terminal but cannot switch it to raw mode.
+// FullRust does not yet install the signal-safe raw-mode restore handler.
 #[cfg(target_os = "fullrust")]
 enum LocalRawGuard {}
 

@@ -9,7 +9,7 @@ use dlsym::Bindings;
 
 use super::{
     Algorithm, COptions, CPin, EnrollResponse, Provider, ResidentKey, SignResponse, SkError,
-    SkOption, c_application, copy_bytes, copy_cstr, free_bytes,
+    SkOption, c_application, copy_bytes, copy_cstr, free, free_bytes,
 };
 
 /// `struct sk_option`.
@@ -207,7 +207,7 @@ impl Provider for ExternalProvider {
         // SAFETY: a provider response, taken then freed once.
         let out = unsafe { take_enroll(&mut *resp) };
         // SAFETY: the struct itself is `malloc`ed too.
-        unsafe { libc::free(resp.cast()) };
+        unsafe { free(resp.cast()) };
         if rc != 0 {
             return Err(SkError::from_code(rc));
         }
@@ -261,7 +261,7 @@ impl Provider for ExternalProvider {
             };
             free_bytes(r.sig_r, r.sig_r_len);
             free_bytes(r.sig_s, r.sig_s_len);
-            libc::free(resp.cast());
+            free(resp.cast());
             out
         };
         if rc != 0 {
@@ -308,13 +308,13 @@ impl Provider for ExternalProvider {
                             user_id,
                         });
                     }
-                    libc::free(r.application.cast());
+                    free(r.application.cast());
                     free_bytes(r.user_id, r.user_id_len);
-                    libc::free(rk.cast());
+                    free(rk.cast());
                 }
             }
             // SAFETY: the array is `malloc`ed.
-            unsafe { libc::free(rks.cast()) };
+            unsafe { free(rks.cast()) };
         }
         if rc != 0 {
             return Err(SkError::from_code(rc));

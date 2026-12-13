@@ -1029,7 +1029,18 @@ fn ls_cmp(sort: u32, an: &[u8], a: &Attrs, bn: &[u8], b: &Attrs) -> std::cmp::Or
 /// The terminal width `ls` lays its columns out for (of stdin, as
 /// OpenSSH's): 80 when stdin is not a terminal.
 fn stdin_width() -> usize {
-    #[cfg(unix)]
+    #[cfg(has_oscall)]
+    {
+        // Windows can only query the size of an output console.
+        #[cfg(windows)]
+        let handle = oscall::io::stdout().filter(|_| io::stdin().is_terminal());
+        #[cfg(not(windows))]
+        let handle = oscall::io::stdin();
+        if let Some(size) = handle.and_then(|h| oscall::io::terminal_size(h).ok()) {
+            return usize::from(size.columns());
+        }
+    }
+    #[cfg(all(unix, not(has_oscall)))]
     {
         // SAFETY: TIOCGWINSZ fills a plain struct.
         let mut ws: libc::winsize = unsafe { std::mem::zeroed() };

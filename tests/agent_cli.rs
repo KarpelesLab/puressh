@@ -159,17 +159,23 @@ fn daemonized_agent_killed_at_once_removes_its_socket() {
 
 /// Backdate `path` by two hours (sockets cannot be opened to set it).
 fn age(path: &Path) {
-    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-    let now = std::time::SystemTime::now()
+    let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
-        .as_secs() as libc::time_t;
-    let tv = libc::timeval {
-        tv_sec: now - 7200,
-        tv_usec: 0,
-    };
-    // SAFETY: a valid C string and two timevals.
-    assert_eq!(unsafe { libc::utimes(c.as_ptr(), [tv, tv].as_ptr()) }, 0);
+        .as_secs() as i64
+        - 7200;
+    #[cfg(has_oscall)]
+    {
+        let time = oscall::time::Timestamp { secs, nanos: 0 };
+        let times = oscall::fs::FileTimes::new().accessed(time).modified(time);
+        oscall::fs::set_times(path, times).unwrap();
+    }
+    #[cfg(not(has_oscall))]
+    {
+        use nix::sys::time::{TimeVal, TimeValLike};
+        let time = TimeVal::seconds(secs);
+        nix::sys::stat::utimes(path, &time, &time).unwrap();
+    }
 }
 
 #[test]

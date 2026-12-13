@@ -699,6 +699,12 @@ unsafe fn copy_cstr(ptr: *const c_char) -> String {
         .into_owned()
 }
 
+// The OpenSSH middleware ABI returns allocations from the C runtime.
+// Use its matching deallocator on every platform, including Windows.
+unsafe extern "C" {
+    fn free(ptr: *mut std::ffi::c_void);
+}
+
 /// Wipe and `free` a provider-allocated buffer.
 ///
 /// # Safety
@@ -711,7 +717,7 @@ unsafe fn free_bytes(ptr: *mut u8, len: usize) {
     // SAFETY: forwarded to the caller.
     unsafe { core::slice::from_raw_parts_mut(ptr, len) }.zeroize();
     // SAFETY: forwarded to the caller.
-    unsafe { libc::free(ptr.cast()) };
+    unsafe { free(ptr.cast()) };
 }
 
 #[cfg(test)]

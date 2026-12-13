@@ -751,7 +751,13 @@ pub struct Progress {
 
 /// The meter's width: stdout's columns (80 when unknown, at most 512).
 fn terminal_width() -> usize {
-    #[cfg(unix)]
+    #[cfg(has_oscall)]
+    if let Some(size) = oscall::io::stdout().and_then(|out| oscall::io::terminal_size(out).ok())
+        && size.columns() > 0
+    {
+        return usize::from(size.columns()).min(512);
+    }
+    #[cfg(all(unix, not(has_oscall)))]
     {
         // SAFETY: TIOCGWINSZ fills a plain struct; failure leaves it zeroed.
         let mut ws: libc::winsize = unsafe { std::mem::zeroed() };

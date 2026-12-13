@@ -1795,6 +1795,9 @@ impl Session {
     /// sftp_copy: the new file gets the old one's permissions (without
     /// set-id bits).
     fn copy(&mut self, old: &[u8], new: &[u8]) -> Res {
+        use purecrypto::rng::{OsRng, RngCore};
+        use puressh::sftp::{FXF_CREAT, FXF_EXCL, FXF_READ, FXF_WRITE};
+
         if !self.sftp.has_extension("copy-data") {
             return Err("Server does not support copy-data extension".into());
         }
@@ -1809,28 +1812,51 @@ impl Session {
             Some(p) => p & 0o777,
             None => 0o666,
         };
+        if old == new
+            || matches!(
+                (self.sftp.realpath(old), self.sftp.realpath(new)),
+                (Ok(src), Ok(dst)) if src == dst
+            )
+        {
+            return Err(format!("Cannot copy \"{}\" onto itself", lossy(old)));
+        }
+        // REALPATH cannot detect hard links. Truncating the destination
+        // before copy-data can therefore destroy the source. Copy to a
+        // fresh sibling and publish only after both handles have closed.
+        let parent = new.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
+        let mut tmp = new[..parent].to_vec();
+        tmp.extend_from_slice(format!(".sftp-copy-{:016x}", OsRng.next_u64()).as_bytes());
         let rh = self
             .sftp
-            .open(old, puressh::sftp::FXF_READ, Attrs::default())
+            .open(old, FXF_READ, Attrs::default())
             .map_err(|e| format!("remote open(\"{}\"): {}", lossy(old), fx(&e)))?;
         let mut attrs = Attrs::default();
         attrs.permissions = Some(mode);
-        let wh = match self.sftp.open(
-            new,
-            puressh::sftp::FXF_WRITE | puressh::sftp::FXF_CREAT | puressh::sftp::FXF_TRUNC,
-            attrs,
-        ) {
+        let wh = match self
+            .sftp
+            .open(&tmp, FXF_WRITE | FXF_CREAT | FXF_EXCL, attrs)
+        {
             Ok(h) => h,
             Err(e) => {
-                let msg = format!("remote open(\"{}\"): {}", lossy(new), fx(&e));
                 let _ = self.sftp.close(&rh);
-                return Err(msg);
+                return Err(format!("remote open(\"{}\"): {}", lossy(&tmp), fx(&e)));
             }
         };
-        let res = self.sftp.copy_data(&rh, 0, 0, &wh, 0);
-        let _ = self.sftp.close(&rh);
-        let _ = self.sftp.close(&wh);
+        let res = self
+            .sftp
+            .copy_data(&rh, 0, 0, &wh, 0)
+            .and(self.sftp.close(&wh))
+            .and(self.sftp.close(&rh))
+            .and_then(|()| {
+                if self.sftp.has_extension("posix-rename@openssh.com") {
+                    self.sftp.posix_rename(&tmp, new)
+                } else {
+                    // Plain v3 RENAME refuses to replace an existing file.
+                    self.sftp.rename(&tmp, new)
+                }
+            });
         res.map_err(|e| {
+            let _ = self.sftp.remove(&tmp);
             format!(
                 "Couldn't copy file \"{}\" to \"{}\": {}",
                 lossy(old),

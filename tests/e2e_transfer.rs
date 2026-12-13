@@ -277,6 +277,41 @@ fn sftp_batch_mode() {
 
 #[test]
 #[ignore]
+fn sftp_copy_preserves_source_and_cleans_up() {
+    let f = fixture("sftpcopy");
+    let cfg = f.config.display().to_string();
+    let remote = f.dir.join("remote");
+    std::fs::create_dir(&remote).unwrap();
+    let src = remote.join("source");
+    std::fs::write(&src, b"original").unwrap();
+    std::fs::hard_link(&src, remote.join("alias")).unwrap();
+    std::fs::create_dir(remote.join("dir")).unwrap();
+    let copy = |to: &str| {
+        let batch = format!("cd {}\ncp source {to}\n", remote.display());
+        run(
+            env!("CARGO_BIN_EXE_sftp"),
+            &["-F", &cfg, "-b", "-", "t"],
+            batch.as_bytes(),
+        )
+    };
+    for to in ["source", "./source", "dir"] {
+        assert_eq!(copy(to).status.code(), Some(1), "{to}");
+        assert_eq!(std::fs::read(&src).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 3);
+    }
+    // Two names for one inode cannot be distinguished by REALPATH.
+    assert_ok(&copy("alias"), "sftp copy to a hard link");
+    assert_eq!(std::fs::read(&src).unwrap(), b"original");
+    assert_eq!(std::fs::read(remote.join("alias")).unwrap(), b"original");
+    std::fs::write(&src, b"short").unwrap();
+    assert_eq!(std::fs::read(remote.join("alias")).unwrap(), b"original");
+    assert_ok(&copy("alias"), "sftp overwrite a longer file");
+    assert_eq!(std::fs::read(remote.join("alias")).unwrap(), b"short");
+    assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 3);
+}
+
+#[test]
+#[ignore]
 fn sftp_openssh_commands() {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture("sftpcmds");

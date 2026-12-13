@@ -44,7 +44,8 @@ const LIBRARY_NAMES: &[&str] = &["fido2.dll", "libfido2-1.dll", "libfido2.dll"];
 ///
 /// # Safety
 ///
-/// As [`dlsym::Library::open`]: the library's initialisers run.
+/// The library must be safe to open and implement the libfido2 ABI
+/// declared by [`Fido2`], including any optional symbols it exports.
 #[cfg(not(windows))]
 unsafe fn open_one(name: &str) -> dlsym::Result<Fido2> {
     // SAFETY: forwarded to the caller.
@@ -61,7 +62,8 @@ unsafe fn open_one(name: &str) -> dlsym::Result<Fido2> {
 ///
 /// # Safety
 ///
-/// As [`dlsym::Library::open`]: the library's initialisers run.
+/// The library must be safe to open and implement the libfido2 ABI
+/// declared by [`Fido2`], including any optional symbols it exports.
 #[cfg(windows)]
 unsafe fn open_one(name: &str) -> dlsym::Result<Fido2> {
     use dlsym::os::windows::OpenOptions;
@@ -70,8 +72,10 @@ unsafe fn open_one(name: &str) -> dlsym::Result<Fido2> {
     if std::path::Path::new(name).is_absolute() {
         options.search_dll_load_dir(true);
     }
-    // SAFETY: forwarded to the caller.
-    Fido2::load(unsafe { options.open(name) }?)
+    // SAFETY: the caller trusts the DLL's initialisers and its libfido2 ABI.
+    let lib = unsafe { options.open(name) }?;
+    // SAFETY: the caller guarantees ABI compatibility. Fido2 owns the DLL.
+    unsafe { Fido2::load(lib) }
 }
 
 /// Where `name` would be loaded from, if a file is there: an absolute path
@@ -117,7 +121,7 @@ const INSTALL_HINT: &str = "install libfido2 (the libfido2-1 or libfido2 package
 ///
 /// # Safety
 ///
-/// As [`dlsym::Library::open`]: the library's initialisers run.
+/// Every candidate must meet the requirements of [`open_one`].
 unsafe fn load_library(names: &[&str]) -> Result<Fido2, String> {
     let mut broken = None;
     let mut too_old = None;

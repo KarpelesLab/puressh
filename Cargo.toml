@@ -90,55 +90,25 @@ win-ipc = ["client", "multichannel"]
 [dependencies]
 # Run-time loading of libpam, FIDO providers and libfido2, and PKCS#11
 # modules (none is a link-time dependency).
-dlsym = { version = "0.0.2", optional = true }
-# 0.7 made `ec` stop implying `alloc`, so the boxed multi-curve path, `CurveId`
-# and every DER/PEM codec now need `alloc` named explicitly. We already name it
-# (our own `alloc` feature forwards to `purecrypto/alloc`, and `std` implies
-# `alloc`), so the break is a no-op here — but a `no_std` consumer that enabled
-# only `purecrypto/ec` would lose those items.
-#
-# 0.8's only break is an MSRV raise to Rust 1.89, which is why this crate's
-# `rust-version` moved with it. The floor is a patch release rather than 0.8
-# because the patch line carries security fixes we want as a minimum, not
-# merely as whatever a fresh resolve happens to pick: 0.8.1 brought a broad
-# constant-time / zeroization audit across EC, RSA, Falcon and the AEADs;
-# 0.8.2 tightened RSA key-import validation and wiped private-op scratch,
-# bounded custom DH-group validation (our `diffie-hellman-group-exchange`
-# path), and zeroized ChaCha20, ML-KEM and X25519 stack temporaries; 0.8.3
-# only touches DTLS/QUIC/Falcon but is the current tip of that line.
-#
-# 0.9's breaking changes are confined to TLS, QUIC, X.509 and LMS/HSS, none of
-# which this crate enables; the MSRV stays at Rust 1.89.
-#
-# 0.10's only break is TLS's `Readiness::from_raw_fd` becoming `unsafe`, which
-# we don't enable. Its non-TLS fixes include rejecting partial blocks in
-# `BlockCipher::{encrypt,decrypt}_blocks` (our CBC path goes through the `Cbc`
-# mode, which already errors on misaligned input) and keeping secret bignum
-# limbs off the heap in RSA blinding; the MSRV stays at Rust 1.89.
-purecrypto = { version = "0.10.4", default-features = false, features = [
+dlsym = { version = "0.2.0", optional = true }
+# Forward alloc and std through the corresponding puressh features so the
+# protocol core can use the heap-backed key types without requiring std.
+purecrypto = { version = "0.10.9", default-features = false, features = [
     "hash", "cipher", "mac", "kdf", "rng", "rsa", "dh", "ec", "der", "mlkem", "mldsa",
 ] }
-# 0.6.10 minimum, not just 0.6: 0.6.9 fixed the zlib/deflate decoder reporting
-# `StreamEnd` instead of stalling on trailing bytes, and 0.6.10 extended that to
-# the other terminal states. `src/compress/zlib.rs` drives the decoder to a
-# terminal status once per SSH packet, so a stall there is a hang, not a slow
-# path. The 0.6 break (`EncoderConfig`/`DecoderConfig` became `non_exhaustive`)
-# doesn't reach us: we construct both codecs with `new()` and no config literal.
-#
-# 0.7 only adds the allocation-free `embed` deflate family behind its own
-# feature, which we don't enable; the `zlib` streaming codecs are unchanged and
-# its MSRV (Rust 1.88) stays below ours.
-compcol = { version = "0.7", default-features = false, features = ["alloc", "zlib"], optional = true }
+# The streaming zlib codec also supports alloc-only builds. Keep compcol
+# on the same release line as purecrypto to avoid duplicate copies.
+compcol = { version = "0.8.3", default-features = false, features = ["alloc", "zlib"], optional = true }
 # Runtime-agnostic async I/O traits (`AsyncRead`/`AsyncWrite`) plus their
 # `read`/`write_all` combinators, used only by the optional `async` frontend.
-futures-util = { version = "0.3", default-features = false, features = ["io"], optional = true }
+futures-util = { version = "0.3.34", default-features = false, features = ["io"], optional = true }
 # The `tokio` feature needs tokio's `AsyncRead`/`AsyncWrite` traits to bound the
 # `connect_tokio`/`accept_tokio` constructors, and tokio-util's `compat` shim to
 # bridge them to the `futures` traits the async core speaks. `default-features
 # = false` keeps it to the io traits — no runtime, reactor, or scheduler is
 # linked into the library; the caller owns the tokio runtime (see dev-deps).
-tokio = { version = "1", default-features = false, optional = true }
-tokio-util = { version = "0.7", default-features = false, features = ["compat"], optional = true }
+tokio = { version = "1.54.2", default-features = false, optional = true }
+tokio-util = { version = "0.7.20", default-features = false, features = ["compat"], optional = true }
 
 # Match the oscall backends in build.rs. Other Unix targets retain their
 # native implementations.
@@ -151,7 +121,7 @@ oscall = { version = "0.1.8", optional = true }
 # so a client-only build never pulls it in, and confined to `cfg(unix)` so
 # Windows builds keep a clean dependency graph.
 #
-# Feature map in nix 0.30:
+# Enabled nix features:
 #   process — waitpid, fork, execvp
 #   signal  — signal handlers, kill
 #   term    — pty / forkpty / Winsize (the pty module is gated by `term`)
@@ -161,14 +131,11 @@ oscall = { version = "0.1.8", optional = true }
 #   poll    — poll(2) for the tunnel-device reader and the server's waits
 #   socket, net — sshd listeners (IPV6_V6ONLY so `[::]` and `0.0.0.0` bind
 #             side by side, as OpenSSH does), ssh-agent peer credentials
-#
-# 0.31's breaking changes (removal of `PartialEq` on `SigHandler` and of a
-# NetBSD `IFF_NOTRAILERS` flag; libc floor 0.2.181) touch nothing we use.
 [target.'cfg(unix)'.dependencies]
 # The public encode_termios_modes API takes libc::termios. The Unix
 # binaries also need terminal control and account lookup APIs outside oscall.
-libc = { version = "0.2", default-features = false, optional = true }
-nix = { version = "0.31", default-features = false, optional = true, features = [
+libc = { version = "0.2.191", default-features = false, optional = true }
+nix = { version = "0.32.0", default-features = false, optional = true, features = [
     "process", "signal", "term", "fs", "ioctl", "user", "poll", "socket", "net",
 ] }
 
@@ -177,12 +144,12 @@ nix = { version = "0.31", default-features = false, optional = true, features = 
 # Linux-PAM's constants, which OpenPAM (macOS / *BSD) numbers differently.
 
 [dev-dependencies]
-hex = "0.4"
+hex = "0.4.3"
 # Real runtimes used only to exercise the native frontends in tests:
 # `--features tokio` drives `connect_tokio` on a tokio runtime; `--features mio`
 # drives the readiness frontend in a mio `Poll` loop. Neither is a library dep.
-tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util"] }
-mio = { version = "1", default-features = false, features = ["net", "os-poll"] }
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "net", "io-util"] }
+mio = { version = "1.2.6", default-features = false, features = ["net", "os-poll"] }
 
 [lib]
 name = "puressh"

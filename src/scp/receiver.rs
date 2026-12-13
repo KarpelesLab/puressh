@@ -98,6 +98,8 @@ struct DirLevel {
     /// What to do to its mode once its `E` arrives: while it is being
     /// filled, a directory the transfer made stays writable for us.
     on_end: Option<DirMode>,
+    /// Creating children changes the directory's mtime. Restore it at `E`.
+    times: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Copy)]
@@ -228,7 +230,7 @@ impl<S: Read + Write> Receiver<S> {
             };
             match h {
                 Header::Times { mtime, atime } => {
-                    self.pending_times = Some((mtime, atime));
+                    self.pending_times = self.opts.preserve_times.then_some((mtime, atime));
                     write_ok(&mut self.stream)?;
                 }
                 Header::Dir { mode, name } => {
@@ -246,9 +248,8 @@ impl<S: Read + Write> Receiver<S> {
                         return Err(ScpError::Unexpected("E at top level"));
                     };
                     if let Some(mode) = level.on_end {
-                        finish_dir_mode(&level.path, mode);
+                        finish_dir(&level.path, mode, level.times);
                     }
-                    // Reset pending_times — they pertained to the dir.
                     self.pending_times = None;
                     write_ok(&mut self.stream)?;
                 }
@@ -323,14 +324,10 @@ impl<S: Read + Write> Receiver<S> {
         } else {
             None
         };
-        if let Some((mtime, atime)) = self.pending_times.take()
-            && self.opts.preserve_times
-        {
-            let _ = set_times(&target, mtime, atime);
-        }
         self.stack.push(DirLevel {
             path: target,
             on_end,
+            times: self.pending_times.take(),
         });
         write_ok(&mut self.stream)?;
         Ok(())
@@ -437,11 +434,7 @@ impl<S: Read + Write> Receiver<S> {
             use std::os::unix::fs::PermissionsExt;
             let _ = f.set_permissions(fs::Permissions::from_mode(mode & 0o7777));
         }
-        if let Some((mtime, atime)) = self.pending_times.take()
-            && self.opts.preserve_times
-        {
-            let _ = set_times(&target, mtime, atime);
-        }
+        set_times(&f, self.pending_times.take());
         // Ack the payload.
         write_ok(&mut self.stream)?;
         // Mark that we've taken our one file (single-named-file mode); any
@@ -533,9 +526,9 @@ fn create_dir_mode(path: &Path, _mode: u32) -> std::io::Result<()> {
     fs::create_dir(path)
 }
 
-/// Give a received directory its final mode (best effort).
+/// Give a completed directory its final mode and timestamps (best effort).
 #[cfg(unix)]
-fn finish_dir_mode(path: &Path, mode: DirMode) {
+fn finish_dir(path: &Path, mode: DirMode, times: Option<(i64, i64)>) {
     use std::os::unix::fs::PermissionsExt;
     // Chmod a descriptor opened with `O_NOFOLLOW` instead of the path:
     // `fs::set_permissions` does a path-based `chmod(2)` that *follows*
@@ -559,40 +552,30 @@ fn finish_dir_mode(path: &Path, mode: DirMode) {
         },
     };
     let _ = dir.set_permissions(fs::Permissions::from_mode(mode));
+    set_times(&dir, times);
 }
 
 #[cfg(not(unix))]
-fn finish_dir_mode(_path: &Path, mode: DirMode) {
+fn finish_dir(_path: &Path, mode: DirMode, _times: Option<(i64, i64)>) {
     // Windows / other non-Unix: mode bits are not applied.
     let (DirMode::Set(bits) | DirMode::Drop(bits)) = mode;
     let _ = bits;
 }
 
+// Apply both times on the open descriptor, even when the final mode is read-only.
 #[cfg(unix)]
-fn set_times(path: &Path, mtime: i64, atime: i64) -> std::io::Result<()> {
-    use std::time::{Duration, SystemTime};
-    let m = SystemTime::UNIX_EPOCH + Duration::from_secs(mtime.max(0) as u64);
-    let a = SystemTime::UNIX_EPOCH + Duration::from_secs(atime.max(0) as u64);
-    // `O_NOFOLLOW` so a planted symlink at the final component cannot
-    // redirect `set_modified` onto an arbitrary file.
-    let f = OpenOptions {
-        write: true,
-        no_follow: true,
-        ..Default::default()
+fn set_times(file: &fs::File, times: Option<(i64, i64)>) {
+    use std::time::{Duration, UNIX_EPOCH};
+    if let Some((mtime, atime)) = times {
+        let times = fs::FileTimes::new()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(mtime.max(0) as u64))
+            .set_accessed(UNIX_EPOCH + Duration::from_secs(atime.max(0) as u64));
+        let _ = file.set_times(times);
     }
-    .open(path)?;
-    f.set_modified(m)?;
-    // set_times is on FileTimes since 1.75; for now we set modified
-    // (atime requires libc::utimes — defer to a follow-up).
-    let _ = a;
-    let _ = f;
-    Ok(())
 }
 
 #[cfg(not(unix))]
-fn set_times(_path: &Path, _mtime: i64, _atime: i64) -> std::io::Result<()> {
-    Ok(())
-}
+fn set_times(_file: &fs::File, _times: Option<(i64, i64)>) {}
 
 /// XFER-12: whose mode a received file or directory gets.
 #[cfg(all(test, unix))]
@@ -690,6 +673,23 @@ mod mode_tests {
         assert_eq!(mode(&tmp.0.join("ro")) & !0o2000, 0o500);
         assert_eq!(mode(&tmp.0.join("ro/in")), 0o400);
         chmod(&tmp.0.join("ro"), 0o700);
+    }
+
+    #[test]
+    fn preserve_sets_file_and_directory_times_after_copying() {
+        use std::os::unix::fs::MetadataExt;
+
+        let tmp = Tmp::new("timestamps");
+        receive(
+            &tmp.0,
+            true,
+            b"T1700000001 0 1700000002 0\nD0755 0 d\n\
+              T1700000003 0 1700000004 0\nC0444 1 f\nx\0E\n",
+        );
+        let file = fs::metadata(tmp.0.join("d/f")).unwrap();
+        assert_eq!((file.mtime(), file.atime()), (1_700_000_003, 1_700_000_004));
+        let dir = fs::metadata(tmp.0.join("d")).unwrap();
+        assert_eq!((dir.mtime(), dir.atime()), (1_700_000_001, 1_700_000_002));
     }
 
     #[test]

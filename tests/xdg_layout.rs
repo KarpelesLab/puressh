@@ -175,6 +175,64 @@ fn ssh_keygen_writes_new_keys_in_the_xdg_directory() {
     assert!(stdout.contains("old.example"), "{stdout}");
 }
 
+#[test]
+fn ssh_keygen_searches_and_updates_all_default_host_files() {
+    let h = Home::new("hostfiles");
+    let keygen = env!("CARGO_BIN_EXE_ssh-keygen");
+    h.file(".config/ssh/config", "");
+    let key = include_str!("fixtures/cert/h_ed25519.pub").trim();
+    let entry = format!("old.example {key}\n");
+    let keep = format!("other.example {key}\n");
+    let xdg = h.file(".local/share/ssh/known_hosts", "");
+    let legacy = h.file(".ssh/known_hosts", &format!("{entry}{keep}"));
+    let out = h.run(keygen, &["-F", "old.example"], b"");
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains(legacy.to_str().unwrap()));
+    let out = h.run(
+        keygen,
+        &["-F", "old.example", "-f", xdg.to_str().unwrap()],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(1));
+
+    let second = h.file(".ssh/known_hosts2", &entry);
+    h.file(".local/share/ssh/known_hosts", &entry);
+    let out = h.run(keygen, &["-q", "-F", "old.example"], b"");
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), entry.repeat(3));
+    let out = h.run(
+        keygen,
+        &["-R", "old.example", "-f", second.to_str().unwrap()],
+        b"",
+    );
+    assert!(out.status.success());
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), "");
+    assert_eq!(std::fs::read_to_string(&xdg).unwrap(), entry);
+
+    // Malformed input in a later file must prevent earlier edits.
+    h.file(".ssh/known_hosts2", "invalid\n");
+    assert!(!h.run(keygen, &["-R", "old.example"], b"").status.success());
+    assert!(!xdg.with_extension("old").exists());
+    h.file(".ssh/known_hosts2", &entry);
+    let out = h.run(keygen, &["-R", "old.example"], b"");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for path in [&xdg, &legacy, &second] {
+        let backup = std::fs::read_to_string(path.with_extension("old")).unwrap();
+        assert!(backup.starts_with(&entry));
+        let contents = std::fs::read_to_string(path).unwrap();
+        assert_eq!(contents, backup.strip_prefix(&entry).unwrap());
+    }
+    assert_eq!(std::fs::read_to_string(legacy).unwrap(), keep);
+    assert_eq!(
+        h.run(keygen, &["-F", "old.example"], b"").status.code(),
+        Some(1)
+    );
+}
+
 /// `ssh-add` with no files adds the XDG default identities, then the
 /// `~/.ssh` ones.
 #[cfg(feature = "agent")]

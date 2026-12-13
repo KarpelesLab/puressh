@@ -306,6 +306,13 @@ New files go to the XDG paths: keys from `ssh-keygen` without `-f`, and new
 prints the paths in use. Paths in your configuration are used as written:
 `~` is always `$HOME`.
 
+Without `-f`, `ssh-keygen -F host` searches every existing default user
+host file and identifies the source when it searches multiple files.
+`ssh-keygen -R host` removes ordinary matching entries from all of them,
+keeping a separate `.old` backup of each changed file. Use `-f path` to
+limit either operation to one file. Hashing with `-H` alone still edits
+one file.
+
 The XDG layout is only used when it is as private as `~/.ssh` has to be.
 These must be owned by you (the base directories may also be owned by root)
 and writable by no one else: `$XDG_CONFIG_HOME/ssh` and the config file in

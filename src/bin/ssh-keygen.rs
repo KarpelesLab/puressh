@@ -1510,16 +1510,13 @@ fn run_change_passphrase(args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
-/// Resolve `-f`, falling back to `$HOME/.ssh/known_hosts` for the
-/// `-R`/`-F`/`-H` modes (matching OpenSSH; `$XDG_DATA_HOME/ssh/known_hosts`
-/// in the XDG layout).
+/// Hashing edits one file. Prefer the primary file, falling back to
+/// the legacy known_hosts when the XDG file has not been created yet.
 fn resolve_known_hosts_path(args: &Args) -> Result<String, String> {
     let path = match &args.file {
         Some(f) => f.clone(),
         None => {
             let paths = user_paths();
-            // XDG layout: the XDG known_hosts, unless only `~/.ssh`'s
-            // exists (ssh reads both, so -R/-F must reach that one too).
             match paths.known_hosts() {
                 Some(xdg) if paths.layout() == puressh::paths::Layout::Xdg => {
                     let legacy = paths.legacy_dir().map(|d| d.join("known_hosts"));
@@ -1540,10 +1537,40 @@ fn resolve_known_hosts_path(args: &Args) -> Result<String, String> {
             }
         }
     };
+    Ok(path)
+}
+
+/// Search the same user files as ssh. Explicit -f and -H remain single-file
+/// operations. Keep the usual missing-file diagnostic when none exist.
+fn known_hosts_paths(args: &Args) -> Result<Vec<String>, String> {
+    let mut files = Vec::new();
+    if args.file.is_none() {
+        for path in user_paths().user_known_hosts_files() {
+            if path
+                .try_exists()
+                .map_err(|e| format!("{}: {}", path.display(), io_reason(&e)))?
+            {
+                let name = path
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|p| format!("invalid UTF-8 in known_hosts path: {p:?}"))?;
+                if !files.contains(&name) {
+                    files.push(name);
+                }
+            }
+        }
+    }
+    if files.is_empty() {
+        files.push(resolve_known_hosts_path(args)?);
+    }
+    Ok(files)
+}
+
+fn read_known_hosts(args: &Args, path: &str) -> Result<String, String> {
     if args.verbose >= 3 {
         eprintln!("debug3: hostkeys_foreach: reading file \"{path}\"");
     }
-    Ok(path)
+    std::fs::read_to_string(path).map_err(|e| format!("{path}: {}", io_reason(&e)))
 }
 
 /// What OpenSSH's `hostkeys_foreach` makes of a known_hosts line.
@@ -1805,36 +1832,54 @@ fn kh_invalid(path: &str, inplace: bool) -> i32 {
     1
 }
 
+// Keep the single-file OpenSSH header intact for consumers parsing line numbers.
+fn kh_location(path: &str, multiple: bool) -> String {
+    if multiple {
+        format!(" in {path}")
+    } else {
+        String::new()
+    }
+}
+
 /// `-R host`: remove the host's lines (not `@cert-authority` /
 /// `@revoked` ones), as OpenSSH: the original is kept as `<file>.old`.
 fn run_known_hosts_remove(args: &Args, host: &str) -> Result<i32, String> {
-    let path = resolve_known_hosts_path(args)?;
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {}", io_reason(&e)))?;
-    let mut kept = String::with_capacity(text.len());
-    let (mut found, mut invalid) = (false, false);
-    for l in kh_scan(&text, Some(host), false, false) {
-        if l.status == KhStatus::Matched && l.marker.is_empty() {
-            found = true;
-            if !args.quiet {
-                println!("# Host {host} found: line {}", l.num);
+    let paths = known_hosts_paths(args)?;
+    let mut replacements = Vec::new();
+    // Read and validate every file before changing any of them.
+    for path in &paths {
+        let text = read_known_hosts(args, path)?;
+        let suffix = kh_location(path, paths.len() > 1);
+        let mut kept = String::with_capacity(text.len());
+        let (mut found, mut invalid) = (false, false);
+        for l in kh_scan(&text, Some(host), false, false) {
+            if l.status == KhStatus::Matched && l.marker.is_empty() {
+                found = true;
+                if !args.quiet {
+                    println!("# Host {host} found: line {}{suffix}", l.num);
+                }
+                continue;
             }
-            continue;
+            if l.status == KhStatus::Invalid {
+                invalid = true;
+                eprintln!("{path}:{}: invalid line", l.num);
+            }
+            kept.push_str(l.line);
+            kept.push('\n');
         }
-        if l.status == KhStatus::Invalid {
-            invalid = true;
-            eprintln!("{path}:{}: invalid line", l.num);
+        if invalid {
+            return Ok(kh_invalid(path, true));
         }
-        kept.push_str(l.line);
-        kept.push('\n');
+        if found {
+            replacements.push((path, kept));
+        }
     }
-    if invalid {
-        return Ok(kh_invalid(&path, true));
+    if replacements.is_empty() {
+        eprintln!("Host {host} not found in {}", paths.join(", "));
     }
-    if !found {
-        eprintln!("Host {host} not found in {path}");
-        return Ok(0);
+    for (path, kept) in replacements {
+        kh_replace(path, &kept)?;
     }
-    kh_replace(&path, &kept)?;
     Ok(0)
 }
 
@@ -1842,28 +1887,31 @@ fn run_known_hosts_remove(args: &Args, host: &str) -> Result<i32, String> {
 /// found: line N` header (`-q`: lines only); `-H` prints them hashed and
 /// `-l` as fingerprints. Exit 1 if none.
 fn run_known_hosts_find(args: &Args, host: &str) -> Result<i32, String> {
-    let path = resolve_known_hosts_path(args)?;
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {}", io_reason(&e)))?;
+    let paths = known_hosts_paths(args)?;
     let mut found = false;
-    for l in kh_scan(&text, Some(host), true, args.fingerprint) {
-        if l.status != KhStatus::Matched {
-            continue;
-        }
-        found = true;
-        if !args.quiet {
-            println!("# Host {host} found: line {} {}", l.num, l.marker);
-        }
-        if args.hash_all {
-            for line in kh_hash_line(&l, &path, true).0 {
-                println!("{line}");
+    for path in &paths {
+        let text = read_known_hosts(args, path)?;
+        let suffix = kh_location(path, paths.len() > 1);
+        for l in kh_scan(&text, Some(host), true, args.fingerprint) {
+            if l.status != KhStatus::Matched {
+                continue;
             }
-        } else if let Some(pk) = l.key.as_ref().filter(|_| args.fingerprint) {
-            let fp = fingerprint_text(pk, args)?;
-            let comment = pk.comment();
-            let sep = if comment.is_empty() { "" } else { " " };
-            println!("{host} {} {fp}{sep}{comment}", algorithm_label(pk));
-        } else {
-            println!("{}", l.line);
+            found = true;
+            if !args.quiet {
+                println!("# Host {host} found: line {}{suffix} {}", l.num, l.marker);
+            }
+            if args.hash_all {
+                for line in kh_hash_line(&l, path, true).0 {
+                    println!("{line}");
+                }
+            } else if let Some(pk) = l.key.as_ref().filter(|_| args.fingerprint) {
+                let fp = fingerprint_text(pk, args)?;
+                let comment = pk.comment();
+                let sep = if comment.is_empty() { "" } else { " " };
+                println!("{host} {} {fp}{sep}{comment}", algorithm_label(pk));
+            } else {
+                println!("{}", l.line);
+            }
         }
     }
     Ok(if found { 0 } else { 1 })
@@ -1883,7 +1931,7 @@ fn io_reason(e: &std::io::Error) -> String {
 /// as `<file>.old`.
 fn run_known_hosts_hash(args: &Args) -> Result<i32, String> {
     let path = resolve_known_hosts_path(args)?;
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {}", io_reason(&e)))?;
+    let text = read_known_hosts(args, &path)?;
     let mut out = String::with_capacity(text.len() * 2);
     let (mut invalid, mut unhashed) = (false, false);
     for l in kh_scan(&text, None, false, false) {

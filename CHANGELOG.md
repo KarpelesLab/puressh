@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.11](https://github.com/KarpelesLab/puressh/compare/v0.2.10...v0.2.11) - 2026-12-13
+
+### Fixed
+
+- *(pkcs11)* wrap provider function tables through dlsym for FullRust
+- *(scp)* preserve file and directory timestamps on open handles
+- *(transfer)* preserve Unix filename bytes through recursive copies and globs
+- *(ssh-keygen)* search and update every default user known_hosts file
+- *(mio)* drive keepalives and re-keying on idle poll deadlines
+- *(scp)* require the right final file size after in-place copies
+- *(client)* drain channel events during writes and finish one-shot exec input
+- *(sftp)* flush buffered exchanges and apply file attributes by handle
+- *(sftp)* publish remote copies only after copy and close succeed
+- *(release)* ship supported Windows binaries and correct Rust and C usage
+- *(sftp)* preserve Unix path bytes across server operations
+
+### Other
+
+- *(client)* use oscall for terminal prompts, user IDs and descriptor redirection
+- require the published oscall 0.1.9 and dlsym 0.2.1
+- use oscall and the dlsym allocator for libc-free FullRust clients
+- refresh Rust dependencies and adapt Windows libfido2 loading to dlsym 0.2
+- describe copy behavior and verify the platform dependency boundaries in CI
+- *(unix)* use owned pipes, typed errors and oscall process operations
+- *(ssh)* use oscall for sockets and interface enumeration
+- *(transfer)* share file open options and use oscall on supported Unix systems
+- *(platform)* use oscall for terminal sizing and restrict libc to Unix std builds
+- test reduced feature sets and check default docs and C examples
+- fix shared client and optional server API references
+- *(features)* keep alloc-only and server-only test suites runnable
+- *(sftp)* cover filesystems requiring UTF-8 names
+- *(readme)* explain installing from ppa:karpeleslab/puressh
+
 ## [0.2.10](https://github.com/KarpelesLab/puressh/compare/v0.2.9...v0.2.10) - 2026-12-06
 
 ### Added

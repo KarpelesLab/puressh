@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use puressh::sftp::{Attrs, FxpStatus, NameEntry, SftpClient, SftpError};
@@ -1885,11 +1885,11 @@ impl Session {
             match self.sftp.readdir(&h) {
                 Ok(Some(batch)) => {
                     for e in batch {
-                        // Names with a `/` (or whatever else is not one
-                        // plain local name) could steer recursive transfers.
+                        // Reject anything other than a single remote component.
+                        // Downloading also checks the target platform's rules.
                         if e.filename != b"."
                             && e.filename != b".."
-                            && !transfer::safe_name(&e.filename)
+                            && !transfer::plain_remote_name(&e.filename)
                         {
                             error!(
                                 "Server sent suspect path \"{}\" during readdir of \"{}\"",
@@ -2185,30 +2185,32 @@ impl Session {
                 break;
             }
             // `..` and remote roots download into the destination itself.
-            let mut filename = lossy(&basename(path));
-            if filename == ".." || filename.bytes().all(|c| c == b'/') {
-                filename = ".".into();
-            }
+            let filename = basename(path);
             let abs_dst = match dst {
-                Some(d) if g.matched == 1 && !Path::new(d).is_dir() => d.to_string(),
-                // The remote name becomes a local one: it must be plain.
-                _ if filename != "." && !transfer::safe_name(filename.as_bytes()) => {
-                    error!(
-                        "Refusing to fetch \"{}\": \"{filename}\" is not a valid local file name",
-                        lossy(path)
-                    );
-                    failed = true;
-                    continue;
+                Some(d) if g.matched == 1 && !Path::new(d).is_dir() => PathBuf::from(d),
+                _ if filename == b"." || filename == b".." || filename == b"/" => {
+                    Path::new(dst.unwrap_or("")).join(".")
                 }
-                Some(d) => lossy(&path_append(d.as_bytes(), filename.as_bytes())),
-                None => filename,
+                // The remote name becomes a local one: it must be plain.
+                _ => {
+                    let Some(name) = transfer::safe_name(&filename) else {
+                        error!(
+                            "Refusing to fetch \"{}\": \"{}\" is not a valid local file name",
+                            lossy(path),
+                            lossy(&filename)
+                        );
+                        failed = true;
+                        continue;
+                    };
+                    Path::new(dst.unwrap_or("")).join(name)
+                }
             };
             if !self.quiet {
                 println!(
                     "{} {} to {}",
                     if resume { "Resuming" } else { "Fetching" },
                     safe_display(path),
-                    safe_display(abs_dst.as_bytes())
+                    safe_display(abs_dst.as_os_str().as_encoded_bytes())
                 );
             }
             let ok = if path.ends_with(b"/") && recurse {
@@ -2254,28 +2256,40 @@ impl Session {
             if interrupted() {
                 break;
             }
-            if let Err(e) = std::fs::metadata(path) {
-                error!("stat {path}: {}", strerror(&e));
-                failed = true;
-                continue;
-            }
-            let mut filename = lossy(&basename(path.as_bytes()));
-            if filename == ".." {
-                filename = ".".into();
-            }
+            let md = match std::fs::metadata(path) {
+                Ok(md) => md,
+                Err(e) => {
+                    error!("stat {}: {}", path.display(), strerror(&e));
+                    failed = true;
+                    continue;
+                }
+            };
+            // Preserve the final dot of "dir/.", which Path::file_name drops.
+            #[cfg(unix)]
+            let filename = match transfer::remote_basename(transfer::remote_name(path.as_os_str())?)
+            {
+                b"" | b".." => b".",
+                name => name,
+            };
+            #[cfg(not(unix))]
+            let filename = match path.file_name() {
+                Some(name) => transfer::remote_name(name)?,
+                None => b".",
+            };
             let abs_dst = match &tmp_dst {
                 Some(d) if matched == 1 && !dst_is_dir => d.clone(),
-                Some(d) => path_append(d, filename.as_bytes()),
-                None => self.abs(&filename),
+                Some(d) => path_append(d, filename),
+                None => make_absolute(filename, &self.pwd),
             };
             if !self.quiet {
+                let shown = safe_display(path.as_os_str().as_encoded_bytes());
                 if resume {
-                    println!("Resuming upload of {path} to {}", safe_display(&abs_dst));
+                    println!("Resuming upload of {shown} to {}", safe_display(&abs_dst));
                 } else {
-                    println!("Uploading {path} to {}", safe_display(&abs_dst));
+                    println!("Uploading {shown} to {}", safe_display(&abs_dst));
                 }
             }
-            let ok = if path.ends_with('/') && recurse {
+            let ok = if md.is_dir() && recurse {
                 self.upload_dir(path, &abs_dst, preserve, resume, fsync)
             } else {
                 self.upload(path, &abs_dst, preserve, resume, fsync)
@@ -2289,7 +2303,7 @@ impl Session {
     fn download(
         &mut self,
         remote: &[u8],
-        local: &str,
+        local: &Path,
         attrs: Option<Attrs>,
         preserve: bool,
         resume: bool,
@@ -2311,11 +2325,14 @@ impl Session {
         }
         let have = std::fs::metadata(local).map_or(0, |m| m.len());
         if resume && have > a.size.unwrap_or(0) {
-            error!("Unable to resume download of \"{local}\": local file is larger than remote");
+            error!(
+                "Unable to resume download of \"{}\": local file is larger than remote",
+                local.display()
+            );
             return false;
         }
         let opts = self.opts(preserve, resume);
-        if let Err(e) = transfer::download(&mut self.sftp, remote, Path::new(local), &opts) {
+        if let Err(e) = transfer::download(&mut self.sftp, remote, local, &opts) {
             if !interrupted() {
                 error!("{e}");
             }
@@ -2323,10 +2340,10 @@ impl Session {
         }
         if resume && have >= a.size.unwrap_or(0) {
             if !self.log_quiet {
-                error!("File \"{local}\" was not modified");
+                error!("File \"{}\" was not modified", local.display());
             }
         } else if fsync && let Err(e) = std::fs::File::open(local).and_then(|f| f.sync_all()) {
-            error!("local sync \"{local}\": {}", strerror(&e));
+            error!("local sync \"{}\": {}", local.display(), strerror(&e));
             return false;
         }
         true
@@ -2336,7 +2353,7 @@ impl Session {
     fn download_dir(
         &mut self,
         src: &[u8],
-        dst: &str,
+        dst: &Path,
         preserve: bool,
         resume: bool,
         fsync: bool,
@@ -2356,7 +2373,7 @@ impl Session {
     fn download_dir_at(
         &mut self,
         src: &[u8],
-        dst: &str,
+        dst: &Path,
         depth: usize,
         dirattrib: Option<Attrs>,
         preserve: bool,
@@ -2386,7 +2403,7 @@ impl Session {
         if let Err(e) = local_mkdir_mode(dst, tmpmode)
             && e.kind() != io::ErrorKind::AlreadyExists
         {
-            error!("mkdir {dst}: {}", strerror(&e));
+            error!("mkdir {}: {}", dst.display(), strerror(&e));
             return false;
         }
         let Ok(entries) = self.readdir(src) else {
@@ -2401,9 +2418,8 @@ impl Session {
             if e.filename == b"." || e.filename == b".." {
                 continue;
             }
-            // `readdir` already dropped these; the name is joined to a
-            // local directory here, so check where it is used too.
-            if !transfer::safe_name(&e.filename) {
+            // The server's name must also be one plain local component.
+            let Some(name) = transfer::safe_name(&e.filename) else {
                 error!(
                     "Server sent suspect path \"{}\" during readdir of \"{}\"",
                     lossy(&e.filename),
@@ -2411,8 +2427,8 @@ impl Session {
                 );
                 ok = false;
                 continue;
-            }
-            let new_dst = lossy(&path_append(dst.as_bytes(), &e.filename));
+            };
+            let new_dst = dst.join(name);
             let new_src = path_append(src, &e.filename);
             let a = e.attrs;
             if is_link(&a) {
@@ -2431,7 +2447,11 @@ impl Session {
                 );
             } else if is_reg(&a) {
                 if !self.download(&new_src, &new_dst, Some(a), preserve, resume, fsync) {
-                    error!("Download of file {} to {new_dst} failed", lossy(&new_src));
+                    error!(
+                        "Download of file {} to {} failed",
+                        lossy(&new_src),
+                        new_dst.display()
+                    );
                     ok = false;
                 }
             } else if !self.log_quiet {
@@ -2442,12 +2462,16 @@ impl Session {
             && let Some((at, mt)) = da.atime_mtime
             && let Err(e) = set_local_times(dst, at, mt)
         {
-            error!("local set times on \"{dst}\": {}", strerror(&e));
+            error!("local set times on \"{}\": {}", dst.display(), strerror(&e));
         }
         if mode != tmpmode
             && let Err(e) = set_local_mode(dst, mode)
         {
-            error!("local chmod directory \"{dst}\": {}", strerror(&e));
+            error!(
+                "local chmod directory \"{}\": {}",
+                dst.display(),
+                strerror(&e)
+            );
         }
         ok
     }
@@ -2455,27 +2479,28 @@ impl Session {
     /// One file up (OpenSSH's `sftp_upload`).
     fn upload(
         &mut self,
-        local: &str,
+        local: &Path,
         remote: &[u8],
         preserve: bool,
         resume: bool,
         fsync: bool,
     ) -> bool {
+        let shown = local.display();
         let md = match std::fs::File::open(local) {
             Ok(f) => match f.metadata() {
                 Ok(m) => m,
                 Err(e) => {
-                    error!("fstat local \"{local}\": {}", strerror(&e));
+                    error!("fstat local \"{shown}\": {}", strerror(&e));
                     return false;
                 }
             },
             Err(e) => {
-                error!("open local \"{local}\": {}", strerror(&e));
+                error!("open local \"{shown}\": {}", strerror(&e));
                 return false;
             }
         };
         if !md.is_file() {
-            error!("local \"{local}\" is not a regular file");
+            error!("local \"{shown}\" is not a regular file");
             return false;
         }
         if resume {
@@ -2485,14 +2510,14 @@ impl Session {
                     return false;
                 }
                 Ok(c) if c.size.unwrap_or(0) >= md.len() => {
-                    error!("resume \"{local}\": destination file same size or larger");
+                    error!("resume \"{shown}\": destination file same size or larger");
                     return false;
                 }
                 Ok(_) => {}
             }
         }
         let opts = self.opts(preserve, resume);
-        if let Err(e) = transfer::upload(&mut self.sftp, Path::new(local), remote, &opts) {
+        if let Err(e) = transfer::upload(&mut self.sftp, local, remote, &opts) {
             if !interrupted() {
                 error!("{e}");
             }
@@ -2515,7 +2540,7 @@ impl Session {
     /// `put -R` (OpenSSH's `sftp_upload_dir`).
     fn upload_dir(
         &mut self,
-        src: &str,
+        src: &Path,
         dst: &[u8],
         preserve: bool,
         resume: bool,
@@ -2534,7 +2559,7 @@ impl Session {
 
     fn upload_dir_at(
         &mut self,
-        src: &str,
+        src: &Path,
         dst: &[u8],
         depth: usize,
         preserve: bool,
@@ -2545,18 +2570,22 @@ impl Session {
             error!("Maximum directory depth exceeded: {depth} levels");
             return false;
         }
+        let shown = src.display();
         let md = match std::fs::metadata(src) {
             Ok(m) => m,
             Err(e) => {
-                error!("stat local \"{src}\": {}", strerror(&e));
+                error!("stat local \"{shown}\": {}", strerror(&e));
                 return false;
             }
         };
         if !md.is_dir() {
-            error!("\"{src}\" is not a directory");
+            error!("\"{shown}\" is not a directory");
             return false;
         }
-        println!("Entering {src}");
+        println!(
+            "Entering {}",
+            safe_display(src.as_os_str().as_encoded_bytes())
+        );
         let mut a = Attrs::default();
         let perm = local_mode(&md) & 0o1777;
         a.permissions = Some(perm);
@@ -2586,18 +2615,34 @@ impl Session {
         let rd = match std::fs::read_dir(src) {
             Ok(rd) => rd,
             Err(e) => {
-                error!("local opendir \"{src}\": {}", strerror(&e));
+                error!("local opendir \"{shown}\": {}", strerror(&e));
                 return false;
             }
         };
         let mut ok = true;
-        for entry in rd.flatten() {
+        for entry in rd {
             if interrupted() {
                 break;
             }
-            let filename = entry.file_name().to_string_lossy().into_owned();
-            let new_dst = path_append(dst, filename.as_bytes());
-            let new_src = lossy(&path_append(src.as_bytes(), filename.as_bytes()));
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    error!("local readdir \"{shown}\": {}", strerror(&e));
+                    ok = false;
+                    continue;
+                }
+            };
+            let filename = entry.file_name();
+            let new_dst = match transfer::remote_name(&filename) {
+                Ok(name) => path_append(dst, name),
+                Err(e) => {
+                    error!("{e}");
+                    ok = false;
+                    continue;
+                }
+            };
+            let new_src = entry.path();
+            let filename = filename.to_string_lossy();
             let lmd = match std::fs::symlink_metadata(&new_src) {
                 Ok(m) => m,
                 Err(e) => {
@@ -2616,7 +2661,11 @@ impl Session {
                 ok &= self.upload_dir_at(&new_src, &new_dst, depth + 1, preserve, resume, fsync);
             } else if lmd.is_file() {
                 if !self.upload(&new_src, &new_dst, preserve, resume, fsync) {
-                    error!("upload \"{new_src}\" to \"{}\" failed", lossy(&new_dst));
+                    error!(
+                        "upload \"{}\" to \"{}\" failed",
+                        new_src.display(),
+                        lossy(&new_dst)
+                    );
                     ok = false;
                 }
             } else if !self.log_quiet {
@@ -2703,30 +2752,15 @@ fn realpath_error(path: &[u8], e: &SftpError) -> String {
     format!("realpath {}: {text}", lossy(path))
 }
 
-/// Expand a local pattern as `glob(3)` with `GLOB_NOCHECK | GLOB_MARK`:
-/// `(paths, how many matched)`.
-fn local_glob(pattern: &str) -> (Vec<String>, usize) {
-    let candidates = if transfer::has_glob(pattern.as_bytes()) {
-        transfer::local_glob(pattern).unwrap_or_default()
-    } else {
-        vec![lossy(&transfer::unescape(pattern.as_bytes())).into()]
-    };
-    let mut out = Vec::new();
-    for p in candidates {
-        let Ok(md) = std::fs::symlink_metadata(&p) else {
-            continue;
-        };
-        let mut s = p.to_string_lossy().into_owned();
-        let dir = md.is_dir() || (md.file_type().is_symlink() && p.is_dir());
-        if dir && !s.ends_with('/') {
-            s.push('/');
-        }
-        out.push(s);
-    }
+/// Expand a local pattern as `glob(3)` with `GLOB_NOCHECK`.
+/// `process_put` checks directory metadata on the resulting paths.
+fn local_glob(pattern: &str) -> (Vec<PathBuf>, usize) {
+    let mut out = transfer::local_glob(pattern).unwrap_or_default();
+    out.retain(|p| std::fs::symlink_metadata(p).is_ok());
     out.sort();
     let matched = out.len();
     if matched == 0 {
-        out.push(lossy(&transfer::unescape(pattern.as_bytes())));
+        out.push(transfer::unescape_local(pattern).into());
     }
     (out, matched)
 }
@@ -2791,10 +2825,10 @@ fn home_dir(user: &str) -> Option<String> {
 }
 
 fn local_mkdir(p: &str) -> io::Result<()> {
-    local_mkdir_mode(p, 0o777)
+    local_mkdir_mode(Path::new(p), 0o777)
 }
 
-fn local_mkdir_mode(p: &str, mode: u32) -> io::Result<()> {
+fn local_mkdir_mode(p: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -2858,7 +2892,7 @@ fn local_times(md: &std::fs::Metadata) -> Option<(u32, u32)> {
     Some((secs(md.accessed())?, secs(md.modified())?))
 }
 
-fn set_local_times(p: &str, atime: u32, mtime: u32) -> io::Result<()> {
+fn set_local_times(p: &Path, atime: u32, mtime: u32) -> io::Result<()> {
     let t = |s: u32| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s.into());
     std::fs::File::open(p)?.set_times(
         std::fs::FileTimes::new()
@@ -2867,7 +2901,7 @@ fn set_local_times(p: &str, atime: u32, mtime: u32) -> io::Result<()> {
     )
 }
 
-fn set_local_mode(p: &str, mode: u32) -> io::Result<()> {
+fn set_local_mode(p: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -2941,7 +2975,13 @@ fn command_loop(sess: &mut Session, input: &mut dyn BufRead, batch: bool) -> u8 
             }
             Ok(_) => {}
         }
-        let line = String::from_utf8_lossy(&buf);
+        let Ok(line) = std::str::from_utf8(&buf) else {
+            error!("Invalid UTF-8 in command");
+            if batch {
+                return 1;
+            }
+            continue;
+        };
         let line = line.split('\n').next().unwrap_or("");
         // Commands not typed at a terminal are echoed.
         match sess.dispatch(line, batch, !interactive) {

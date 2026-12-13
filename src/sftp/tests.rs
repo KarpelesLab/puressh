@@ -236,17 +236,19 @@ fn non_utf8_names_round_trip_as_distinct_bytes() {
     let names = [b"file\xfe", b"file\xff"];
     // Some Unix filesystems require UTF-8. They must report the creation
     // failure to the client without silently substituting another name.
-    if let Err(e) = fs::write(tmp.path().join(OsStr::from_bytes(names[0])), b"") {
-        assert!(
-            matches!(e.raw_os_error(), Some(libc::EILSEQ | libc::EINVAL)),
-            "{e}"
-        );
+    if fs::write(tmp.path().join(OsStr::from_bytes(names[0])), b"").is_err() {
+        // Check that the same directory accepts a valid UTF-8 name.
+        fs::write(tmp.path().join("file\u{fffd}"), b"original").unwrap();
         assert!(
             client
                 .open(names[0], FXF_WRITE | FXF_CREAT, Attrs::default())
                 .is_err()
         );
         assert_eq!(client.realpath(names[0]).unwrap(), b"/file\xfe");
+        assert_eq!(
+            fs::read(tmp.path().join("file\u{fffd}")).unwrap(),
+            b"original"
+        );
         drop(client);
         h.join().unwrap();
         return;

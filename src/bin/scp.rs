@@ -380,9 +380,15 @@ fn remote_target(
     }
 }
 
-fn local_target(target: &Path, name: &str, many: bool) -> Result<PathBuf, String> {
+fn local_target(target: &Path, name: &[u8], many: bool) -> Result<PathBuf, String> {
     if target.is_dir() {
-        Ok(target.join(name))
+        // A glob's basename is supplied by the server.
+        if name == b"." {
+            return Ok(target.join("."));
+        }
+        transfer::safe_name(name)
+            .map(|n| target.join(n))
+            .ok_or_else(|| format!("{}: invalid file name", String::from_utf8_lossy(name)))
     } else if many {
         Err(format!("{}: Not a directory", target.display()))
     } else {
@@ -409,7 +415,7 @@ fn fail_text(msg: &str) -> String {
     transfer::sanitize(msg)
 }
 
-fn upload_sftp(cli: &Cli, sources: &[String], to: &Remote, errs: &mut u32) {
+fn upload_sftp(cli: &Cli, sources: &[impl AsRef<Path>], to: &Remote, errs: &mut u32) {
     let mut sess = match open_sftp(cli, to) {
         Ok(s) => s,
         Err(e) => return fail(errs, e),
@@ -417,16 +423,15 @@ fn upload_sftp(cli: &Cli, sources: &[String], to: &Remote, errs: &mut u32) {
     let target = sftp_path(&to.path);
     let many = sources.len() > 1;
     for src in sources {
-        let path = Path::new(src);
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| src.clone());
+        let path = src.as_ref();
         if path.is_dir() && !cli.xfer.recursive {
-            fail(errs, format!("{src}: not a regular file"));
+            fail(errs, format!("{}: not a regular file", path.display()));
             continue;
         }
-        let dest = match remote_target(&mut sess, &target, name.as_bytes(), many) {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let dest = match transfer::remote_name(name)
+            .and_then(|name| remote_target(&mut sess, &target, name, many))
+        {
             Ok(d) => d,
             Err(e) => {
                 fail(errs, e);
@@ -453,18 +458,12 @@ fn download_sftp(cli: &Cli, from: &Remote, target: &Path, many: bool, errs: &mut
     };
     let many = many || matches.len() > 1;
     for m in matches {
-        let mut name = String::from_utf8_lossy(transfer::remote_basename(&m)).into_owned();
+        let mut name = transfer::remote_basename(&m);
         // `..` downloads into the target itself, as OpenSSH.
-        if name == ".." {
-            name = ".".into();
+        if name == b".." {
+            name = b".";
         }
-        // The name is only used under a directory target; it must then be
-        // a plain local name (the server's, for a glob).
-        if !transfer::safe_name(name.as_bytes()) && name != "." && (many || target.is_dir()) {
-            fail(errs, format!("{name}: invalid file name"));
-            continue;
-        }
-        let dest = match local_target(target, &name, many) {
+        let dest = match local_target(target, name, many) {
             Ok(d) => d,
             Err(e) => {
                 fail(errs, e);
@@ -510,15 +509,16 @@ fn crossload_sftp(cli: &Cli, from: &Remote, to: &Remote, errs: &mut u32) {
         }
     }
     if *errs == before {
-        let mut staged: Vec<String> = std::fs::read_dir(&tmp)
-            .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .map(|e| e.path().display().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        staged.sort();
-        upload_sftp(cli, &staged, to, errs);
+        match std::fs::read_dir(&tmp).and_then(|rd| {
+            rd.map(|entry| entry.map(|e| e.path()))
+                .collect::<io::Result<Vec<_>>>()
+        }) {
+            Ok(mut staged) => {
+                staged.sort();
+                upload_sftp(cli, &staged, to, errs);
+            }
+            Err(e) => fail(errs, format!("{}: {e}", tmp.display())),
+        }
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }

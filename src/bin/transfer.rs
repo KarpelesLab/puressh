@@ -6,6 +6,7 @@
 
 #![allow(dead_code)]
 
+use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -393,6 +394,11 @@ pub fn unescape(s: &[u8]) -> Vec<u8> {
     out
 }
 
+pub fn unescape_local(pattern: &str) -> String {
+    String::from_utf8(unescape(pattern.as_bytes()))
+        .expect("unescape only removes ASCII backslashes")
+}
+
 /// Remote path join: absolute `rel` wins; empty `rel` is `cwd`.
 pub fn remote_join(cwd: &[u8], rel: &[u8]) -> Vec<u8> {
     if rel.first() == Some(&b'/') || cwd.is_empty() {
@@ -424,26 +430,50 @@ pub fn remote_basename(p: &[u8]) -> &[u8] {
     }
 }
 
+/// Unix filenames and SFTP v3 names are byte strings. Elsewhere, refuse
+/// names that cannot be converted without losing information.
+pub fn remote_name(name: &OsStr) -> Result<&[u8], String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(name.as_bytes())
+    }
+    #[cfg(not(unix))]
+    name.to_str()
+        .map(str::as_bytes)
+        .ok_or_else(|| format!("cannot represent local file name {name:?} remotely"))
+}
+
+pub fn plain_remote_name(name: &[u8]) -> bool {
+    !name.is_empty() && name != b"." && name != b".." && !name.contains(&b'/') && !name.contains(&0)
+}
+
 /// A file name from the server is used as a local path component: refuse
 /// anything that is not a plain name. On Windows `\` separates components
 /// too, `:` makes a drive (`C:x`) or a stream (`f:s`), and trailing dots and
 /// blanks are dropped (`.. ` is `..`). Whatever the platform's rules, the
 /// name must be one normal component of a local path, itself.
-pub fn safe_name(name: &[u8]) -> bool {
-    if name.is_empty() || name == b"." || name == b".." || name.contains(&b'/') || name.contains(&0)
-    {
-        return false;
+pub fn safe_name(name: &[u8]) -> Option<&OsStr> {
+    if !plain_remote_name(name) {
+        return None;
     }
     #[cfg(windows)]
     if name.contains(&b'\\') || name.contains(&b':') || matches!(name.last(), Some(b'.' | b' ')) {
-        return false;
+        return None;
     }
-    let s = String::from_utf8_lossy(name);
-    let mut parts = Path::new(s.as_ref()).components();
+    #[cfg(unix)]
+    let s = {
+        use std::os::unix::ffi::OsStrExt;
+        OsStr::from_bytes(name)
+    };
+    #[cfg(not(unix))]
+    let s = OsStr::new(std::str::from_utf8(name).ok()?);
+    let mut parts = Path::new(s).components();
     matches!(
         (parts.next(), parts.next()),
-        (Some(std::path::Component::Normal(n)), None) if n == std::ffi::OsStr::new(s.as_ref())
+        (Some(std::path::Component::Normal(n)), None) if n == s
     )
+    .then_some(s)
 }
 
 /// Expand a remote glob (relative to `cwd`). A pattern without glob
@@ -483,7 +513,7 @@ pub fn remote_glob<T: Read + Write>(
             let mut names = Vec::new();
             while let Ok(Some(batch)) = sftp.readdir(&h) {
                 for e in batch {
-                    if safe_name(&e.filename) && glob_match(comp, &e.filename) {
+                    if plain_remote_name(&e.filename) && glob_match(comp, &e.filename) {
                         names.push(e.filename);
                     }
                 }
@@ -507,9 +537,7 @@ pub fn remote_glob<T: Read + Write>(
 /// is; one matching nothing is an error.
 pub fn local_glob(pattern: &str) -> Result<Vec<PathBuf>, String> {
     if !has_glob(pattern.as_bytes()) {
-        return Ok(vec![PathBuf::from(
-            String::from_utf8_lossy(&unescape(pattern.as_bytes())).into_owned(),
-        )]);
+        return Ok(vec![PathBuf::from(unescape_local(pattern))]);
     }
     let absolute = pattern.starts_with('/');
     let mut current: Vec<PathBuf> = vec![if absolute {
@@ -521,7 +549,7 @@ pub fn local_glob(pattern: &str) -> Result<Vec<PathBuf>, String> {
         let mut next = Vec::new();
         for base in &current {
             if !has_glob(comp.as_bytes()) {
-                next.push(base.join(String::from_utf8_lossy(&unescape(comp.as_bytes())).as_ref()));
+                next.push(base.join(unescape_local(comp)));
                 continue;
             }
             let dir = if base.as_os_str().is_empty() {
@@ -532,10 +560,10 @@ pub fn local_glob(pattern: &str) -> Result<Vec<PathBuf>, String> {
             let Ok(rd) = std::fs::read_dir(dir) else {
                 continue;
             };
-            let mut names: Vec<String> = rd
+            let mut names: Vec<_> = rd
                 .filter_map(|e| e.ok())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| glob_match(comp.as_bytes(), n.as_bytes()))
+                .map(|e| e.file_name())
+                .filter(|n| glob_match(comp.as_bytes(), n.as_encoded_bytes()))
                 .collect();
             names.sort();
             next.extend(names.iter().map(|n| base.join(n)));
@@ -1055,15 +1083,17 @@ fn download_at<T: Read + Write>(
             if name == b"." || name == b".." {
                 continue;
             }
-            if !safe_name(&name) {
-                eprintln!(
+            let Some(local_name) = safe_name(&name) else {
+                let err = format!(
                     "{shown}: server sent an invalid file name {:?}; skipped",
                     String::from_utf8_lossy(&name)
                 );
+                eprintln!("{}", sanitize(&err));
+                first_err.get_or_insert(err);
                 continue;
-            }
+            };
             let child_remote = remote_join(remote, &name);
-            let child_local = local.join(String::from_utf8_lossy(&name).as_ref());
+            let child_local = local.join(local_name);
             if let Err(e) = download_at(sftp, &child_remote, &child_local, opts, depth + 1) {
                 eprintln!("{}", sanitize(&e));
                 first_err.get_or_insert(e);
@@ -1200,15 +1230,15 @@ fn upload_at<T: Read + Write>(
                 ));
             }
         }
-        let mut entries: Vec<_> = std::fs::read_dir(local)
+        let mut entries = std::fs::read_dir(local)
             .map_err(|e| format!("{shown}: {e}"))?
-            .filter_map(|e| e.ok())
-            .collect();
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(|e| format!("{shown}: {e}"))?;
         entries.sort_by_key(|e| e.file_name());
         let mut first_err = None;
         for e in entries {
             let name = e.file_name();
-            let child_remote = remote_join(remote, name.to_string_lossy().as_bytes());
+            let child_remote = remote_join(remote, remote_name(&name)?);
             if let Err(err) = upload_at(sftp, &e.path(), &child_remote, opts, depth + 1) {
                 eprintln!("{err}");
                 first_err.get_or_insert(err);
@@ -1348,9 +1378,9 @@ mod tests {
         assert_eq!(remote_basename(b"f"), b"f");
         assert_eq!(remote_join(b"/home/u", b"x"), b"/home/u/x");
         assert_eq!(remote_join(b"/home/u", b"/etc"), b"/etc");
-        assert!(!safe_name(b"../x"));
-        assert!(!safe_name(b".."));
-        assert!(safe_name(b"ok"));
+        assert!(safe_name(b"../x").is_none());
+        assert!(safe_name(b"..").is_none());
+        assert!(safe_name(b"ok").is_some());
     }
 
     #[test]
@@ -1372,10 +1402,11 @@ mod tests {
     fn server_names_stay_one_local_component() {
         // XFER-10.
         for bad in [&b""[..], b".", b"..", b"a/b", b"/a", b"a/", b"a\0b"] {
-            assert!(!safe_name(bad), "{bad:?}");
+            assert!(safe_name(bad).is_none(), "{bad:?}");
         }
-        for good in [&b"a"[..], b".bashrc", b"a b", b"a..b", b"\xff"] {
-            assert!(safe_name(good), "{good:?}");
+        assert_eq!(safe_name(b"\xff").is_some(), cfg!(unix));
+        for good in [&b"a"[..], b".bashrc", b"a b", b"a..b"] {
+            assert_eq!(remote_name(safe_name(good).unwrap()).unwrap(), good);
         }
         // Separators, drives and streams where the local system has them.
         for name in [
@@ -1387,15 +1418,15 @@ mod tests {
             b"\\\\host\\share",
             b"f:stream",
         ] {
-            assert_eq!(safe_name(name), !cfg!(windows), "{name:?}");
-            if safe_name(name) {
-                let joined = Path::new("base").join(String::from_utf8_lossy(name).as_ref());
+            assert_eq!(safe_name(name).is_some(), !cfg!(windows), "{name:?}");
+            if let Some(local) = safe_name(name) {
+                let joined = Path::new("base").join(local);
                 assert_eq!(joined.parent(), Some(Path::new("base")), "{name:?}");
             }
         }
         #[cfg(windows)]
         for name in [&b".. "[..], b"a.", b"a "] {
-            assert!(!safe_name(name), "{name:?}");
+            assert!(safe_name(name).is_none(), "{name:?}");
         }
     }
 }

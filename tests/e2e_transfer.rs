@@ -215,6 +215,84 @@ fn scp_sftp_and_legacy_modes() {
 
 #[test]
 #[ignore]
+fn recursive_transfers_and_globs_keep_distinct_unix_names() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let f = fixture("names");
+    let cfg = f.config.display().to_string();
+    let dir = f.dir.display();
+    let sub = OsStr::from_bytes(b"sub\xfe");
+    let names = [
+        OsStr::from_bytes(b"file\xfe"),
+        OsStr::from_bytes(b"file\xff"),
+        OsStr::new("file\u{fffd}"),
+    ];
+    let src = f.dir.join("src").join(sub);
+    if std::fs::create_dir_all(&src).is_err() {
+        // Check for a writable directory on filesystems requiring UTF-8.
+        std::fs::create_dir_all(f.dir.join("src/sub\u{fffd}")).unwrap();
+        return;
+    }
+    for (i, name) in names.iter().enumerate() {
+        std::fs::write(src.join(name), [i as u8]).unwrap();
+    }
+    let check = |path: PathBuf| {
+        assert_eq!(std::fs::read_dir(&path).unwrap().count(), names.len());
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(std::fs::read(path.join(name)).unwrap(), [i as u8]);
+        }
+    };
+
+    let scp = |from: &str, to: &str| {
+        let out = run(
+            env!("CARGO_BIN_EXE_scp"),
+            &["-F", &cfg, "-r", from, to],
+            b"",
+        );
+        assert_ok(&out, &format!("scp -r {from} {to}"));
+    };
+    scp(&format!("{dir}/src"), &format!("t:{dir}/tree"));
+    check(f.dir.join("tree").join(sub));
+    scp(&format!("t:{dir}/tree"), &format!("{dir}/back"));
+    check(f.dir.join("back").join(sub));
+    std::fs::create_dir(f.dir.join("cross")).unwrap();
+    scp(
+        &format!("t:{dir}/tree/sub*/file*"),
+        &format!("t:{dir}/cross"),
+    );
+    check(f.dir.join("cross"));
+
+    let batch = format!(
+        "cd {dir}\nlcd {dir}\nput -r src uploaded\nget -r uploaded downloaded\n\
+         mkdir globbed\nput src/sub*/file* globbed\nlmkdir fetched\nget globbed/file* fetched\n"
+    );
+    let out = run(
+        env!("CARGO_BIN_EXE_sftp"),
+        &["-F", &cfg, "-b", "-", "t"],
+        batch.as_bytes(),
+    );
+    assert_ok(&out, "sftp recursive and glob transfers");
+    check(f.dir.join("uploaded").join(sub));
+    check(f.dir.join("downloaded").join(sub));
+    check(f.dir.join("globbed"));
+    check(f.dir.join("fetched"));
+
+    // The command parser accepts UTF-8. Invalid command bytes must never
+    // select a different file containing the Unicode replacement character.
+    let mut batch = format!("cd {dir}\nlcd {dir}\n").into_bytes();
+    batch.extend_from_slice(b"get globbed/file\xfe literal\n");
+    let out = run(
+        env!("CARGO_BIN_EXE_sftp"),
+        &["-F", &cfg, "-b", "-", "t"],
+        &batch,
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!f.dir.join("literal").exists());
+}
+
+#[test]
+#[ignore]
 fn sftp_batch_mode() {
     let f = fixture("sftp");
     let cfg = f.config.display().to_string();

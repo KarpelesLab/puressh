@@ -1592,7 +1592,6 @@ mod tests {
     use crate::hostkey::Ed25519HostKey;
     use crate::transport::kex::{KexAlgorithms, defaults};
     use crate::transport::version::LOCAL_VERSION;
-    use purecrypto::rng::OsRng;
 
     #[test]
     fn default_gex_group_honours_client_min_floor() {
@@ -1675,7 +1674,7 @@ mod tests {
             lang_s2c: &[],
         };
         let mut cookie = [0u8; 16];
-        OsRng.fill_bytes(&mut cookie);
+        crate::test_rng().fill_bytes(&mut cookie);
         KexInit::from_algorithms(&algs, cookie)
     }
 
@@ -1684,7 +1683,7 @@ mod tests {
     }
 
     fn run_loopback_adverts(client_advert: KexInit, server_advert: KexInit) {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
 
         // Host key shared across both ends — the server signs, the client
         // verifies against the same public bytes.
@@ -1795,7 +1794,7 @@ mod tests {
             lang_s2c: &[],
         };
         let mut cookie = [0u8; 16];
-        OsRng.fill_bytes(&mut cookie);
+        crate::test_rng().fill_bytes(&mut cookie);
         KexInit::from_algorithms(&algs, cookie)
     }
 
@@ -1825,7 +1824,7 @@ mod tests {
 
     #[test]
     fn loopback_gex_chachapoly() {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
 
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
@@ -1908,7 +1907,7 @@ mod tests {
     #[cfg(feature = "compress")]
     #[test]
     fn loopback_negotiates_zlib_then_round_trips_compressed() {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
 
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
@@ -2007,7 +2006,7 @@ mod tests {
         v_c: &[u8],
         v_s: &[u8],
     ) {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut steps = 0;
         while !(client.is_completed() && server.is_completed()) {
             steps += 1;
@@ -2063,13 +2062,13 @@ mod tests {
             lang_s2c: &[],
         };
         let mut cookie = [0u8; 16];
-        OsRng.fill_bytes(&mut cookie);
+        crate::test_rng().fill_bytes(&mut cookie);
         KexInit::from_algorithms(&algs, cookie)
     }
 
     #[test]
     fn strict_kex_default_advertised_and_resets_sequence_counters() {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
         let server_hk = Ed25519HostKey::from_seed(seed);
@@ -2139,7 +2138,7 @@ mod tests {
     /// reads as `seq_in == 1` when the runner handles it.
     #[test]
     fn strict_kex_rejects_kexinit_that_was_not_the_first_packet() {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let v_c = LOCAL_VERSION.as_bytes();
         let v_s = LOCAL_VERSION.as_bytes();
         let cipher = "chacha20-poly1305@openssh.com";
@@ -2190,7 +2189,7 @@ mod tests {
         // F2: NEWKEYS arriving in Phase::Negotiated must error, not be
         // silently latched. Drive client through start + KEXINIT but then
         // feed it a NEWKEYS before the ECDH_REPLY.
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
         let server_hk = Ed25519HostKey::from_seed(seed);
@@ -2241,7 +2240,7 @@ mod tests {
 
     #[test]
     fn restart_preserves_session_id_and_rotates_keys() {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
         let server_hk = Ed25519HostKey::from_seed(seed);
@@ -2331,7 +2330,7 @@ mod tests {
         v_s: &[u8],
     ) {
         use crate::transport::ext_info::SSH_MSG_EXT_INFO;
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut steps = 0;
         loop {
             steps += 1;
@@ -2376,7 +2375,7 @@ mod tests {
 
     #[test]
     fn ext_info_round_trips_after_first_kex_when_negotiated() {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
         let server_hk = Ed25519HostKey::from_seed(seed);
@@ -2447,7 +2446,7 @@ mod tests {
 
     #[test]
     fn ext_info_not_emitted_when_peer_did_not_advertise_marker() {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
         let server_hk = Ed25519HostKey::from_seed(seed);
@@ -2520,7 +2519,7 @@ mod tests {
         // Drive a normal KEX with ext-info negotiated. After the first
         // ext-info is consumed, a second one must be refused — the
         // window is one-shot until `arm_ext_info_post_auth` re-arms it.
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
         let server_hk = Ed25519HostKey::from_seed(seed);
@@ -2579,7 +2578,7 @@ mod tests {
         // After USERAUTH_SUCCESS the client may receive a second ext-info.
         // The server has no equivalent re-arm; calling the same method on a
         // server runner is a no-op.
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
         let server_hk = Ed25519HostKey::from_seed(seed);
@@ -2643,7 +2642,7 @@ mod tests {
         // After the first KEX completes, restart() must reset first_kex
         // and ext_info_enabled to false, so a rekey advert does not carry
         // the marker and a peer ext-info post-rekey is rejected.
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut seed = [0u8; 32];
         rng.fill_bytes(&mut seed);
         let server_hk = Ed25519HostKey::from_seed(seed);

@@ -45,6 +45,7 @@ use crate::format::Writer;
 
 // Transport-routing message bytes and buffer caps shared by both drivers.
 /// `SSH_MSG_KEX_ECDH_REPLY` — the KEX message carrying the host key.
+#[cfg(feature = "client")]
 pub(crate) const SSH_MSG_KEX_ECDH_REPLY: u8 = 31;
 pub(crate) const SSH_MSG_KEXINIT: u8 = 20;
 pub(crate) const SSH_MSG_EXT_INFO: u8 = 7;
@@ -60,7 +61,9 @@ pub(crate) const MAX_DEFERRED_OUT_BYTES: usize = 32 * 1024 * 1024;
 /// that keeps streaming past it is not going to finish the exchange.
 pub(crate) const MAX_DEFERRED_IN_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_BANNER_LINE: usize = 1024;
+#[cfg(feature = "client")]
 pub(crate) const MAX_BANNER_LINES: usize = 32;
+#[cfg(feature = "client")]
 pub(crate) const MAX_BANNER_TOTAL_BYTES: usize = 64 * 1024;
 
 /// A generic transport message (`IGNORE`, `UNIMPLEMENTED`, `DEBUG`, `PING`,

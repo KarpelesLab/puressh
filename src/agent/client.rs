@@ -56,7 +56,7 @@ impl DestinationHop {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "agent"))]
     pub(crate) fn encode_for_test(&self) -> Vec<u8> {
         self.encode()
     }

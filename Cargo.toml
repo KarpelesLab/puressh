@@ -24,7 +24,7 @@ autobins = false
 # Windows `cargo install` gets ControlMaster without extra flags; it is inert
 # on other targets.
 default = ["std", "client", "compress", "multichannel", "knock", "security-key", "pkcs11", "win-ipc"]
-std = ["purecrypto/std", "alloc"]
+std = ["purecrypto/std", "alloc", "dep:libc"]
 alloc = ["purecrypto/alloc"]
 # High-level client and server APIs depend on `std::net` / `std::io` /
 # `std::thread`, so they require the `std` feature.
@@ -59,8 +59,8 @@ knock = ["std"]
 # in an agent for authentication, `ssh-add`) is always there.
 agent = ["std", "dep:nix"]
 # C ABI surface. Requires `std`, the `client` module, and the multi-channel
-# layer (the FFI's PcSshSftp / PcSshAgent depend on `SharedClient`). Produces
-# additional `staticlib` / `cdylib` artefacts (see `[lib].crate-type`).
+# layer (the FFI's PcSshSftp / PcSshAgent depend on `SharedClient`). Request
+# `staticlib` or `cdylib` explicitly with `cargo rustc` (see `[lib]`).
 ffi = ["std", "client", "multichannel"]
 # Runtime-agnostic async client frontend (`AsyncClient`), driving the same
 # sans-IO `ClientDriver` as the blocking `Client` over any
@@ -93,7 +93,7 @@ win-ipc = ["client", "multichannel"]
 # (terminal control, fork, peer credentials) where they don't use `nix`. The
 # library calls into it only to free what a loaded security-key provider or
 # PKCS#11 module allocated (its `free`, on every platform).
-libc = { version = "0.2", default-features = false }
+libc = { version = "0.2", default-features = false, optional = true }
 # Run-time loading of libpam, FIDO providers and libfido2, and PKCS#11
 # modules (none is a link-time dependency).
 dlsym = { version = "0.0.2", optional = true }
@@ -236,8 +236,8 @@ name = "scp"
 path = "src/bin/scp.rs"
 required-features = ["std", "client"]
 
-# Integration tests that spawn the in-tree `sshd` need the `server` feature
-# to have it built (it is off by default); without it they are skipped.
+# Match the library modules and in-tree binaries each integration test uses.
+# In particular, tests spawning `ssh` need `multichannel` to build it.
 
 [[test]]
 name = "agent_cli"
@@ -247,6 +247,10 @@ required-features = ["agent"]
 name = "e2e_auth_command"
 required-features = ["server"]
 
+[[test]]
+name = "e2e_cert"
+required-features = ["client"]
+
 # Drives a `SharedClient` against the system sshd.
 [[test]]
 name = "e2e_real_sshd"
@@ -254,31 +258,35 @@ required-features = ["multichannel"]
 
 [[test]]
 name = "e2e_forwarding"
-required-features = ["server"]
+required-features = ["server", "multichannel"]
 
 [[test]]
 name = "e2e_hostkeys"
-required-features = ["server"]
+required-features = ["server", "multichannel"]
+
+[[test]]
+name = "e2e_keygen"
+required-features = ["std"]
 
 [[test]]
 name = "e2e_knock"
-required-features = ["server"]
+required-features = ["server", "multichannel", "knock"]
 
 [[test]]
 name = "e2e_legacy_algos"
-required-features = ["server"]
+required-features = ["server", "multichannel"]
 
 [[test]]
 name = "e2e_mux"
-required-features = ["server"]
+required-features = ["server", "multichannel"]
 
 [[test]]
 name = "e2e_scp"
-required-features = ["server"]
+required-features = ["server", "client"]
 
 [[test]]
 name = "e2e_server_compression"
-required-features = ["server"]
+required-features = ["server", "compress"]
 
 [[test]]
 name = "e2e_sshd_inetd"
@@ -290,15 +298,23 @@ required-features = ["server"]
 
 [[test]]
 name = "e2e_transfer"
-required-features = ["server"]
+required-features = ["server", "client"]
 
 [[test]]
 name = "e2e_tunnel"
-required-features = ["server"]
+required-features = ["server", "multichannel"]
+
+[[test]]
+name = "ssh_config_resolution"
+required-features = ["multichannel"]
 
 [[test]]
 name = "sshd_dump"
 required-features = ["server"]
+
+[[test]]
+name = "xdg_layout"
+required-features = ["multichannel"]
 
 # A protocol implementation does arithmetic on peer-supplied lengths and
 # counters everywhere. Tests and debug builds panic on a wrapped integer;

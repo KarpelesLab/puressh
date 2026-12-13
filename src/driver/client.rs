@@ -606,13 +606,13 @@ impl ClientDriver {
 
     /// Test hook: the live transport codec, so a test can forge frames under
     /// the current keys (to play a misbehaving peer).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "server"))]
     pub(crate) fn codec_mut(&mut self) -> &mut PacketCodec {
         &mut self.codec
     }
 
     /// Test hook: start a re-key right now, regardless of the policy.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "server"))]
     pub(crate) fn force_rekey(&mut self) -> Result<()> {
         self.initiate_rekey()
     }

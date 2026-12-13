@@ -274,9 +274,9 @@ fn into_host_key_rsa_uses_sha512() {
 
 #[test]
 fn roundtrip_unencrypted_ed25519() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_ed25519(&mut rng, "rt-ed25519@test".to_string());
-    let pem = sk.to_openssh_pem(None).unwrap();
+    let pem = sk.to_openssh_pem_with_rng(&mut rng, None).unwrap();
     let parsed = PrivateKey::parse_openssh_pem(&pem, None).unwrap();
     match (&sk, &parsed) {
         (
@@ -301,13 +301,13 @@ fn roundtrip_unencrypted_ed25519() {
 
 #[test]
 fn roundtrip_unencrypted_ecdsa_p256() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_ecdsa(
         &mut rng,
         crate::key::EcdsaCurve::P256,
         "rt-ecdsa@test".to_string(),
     );
-    let pem = sk.to_openssh_pem(None).unwrap();
+    let pem = sk.to_openssh_pem_with_rng(&mut rng, None).unwrap();
     let parsed = PrivateKey::parse_openssh_pem(&pem, None).unwrap();
     match (&sk, &parsed) {
         (
@@ -332,9 +332,9 @@ fn roundtrip_unencrypted_ecdsa_p256() {
 
 #[test]
 fn roundtrip_unencrypted_rsa_2048() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_rsa(&mut rng, 2048, "rt-rsa@test".to_string()).unwrap();
-    let pem = sk.to_openssh_pem(None).unwrap();
+    let pem = sk.to_openssh_pem_with_rng(&mut rng, None).unwrap();
     let parsed = PrivateKey::parse_openssh_pem(&pem, None).unwrap();
     assert_eq!(sk.public_key().wire_blob(), parsed.public_key().wire_blob());
     match (&sk, &parsed) {
@@ -365,9 +365,11 @@ fn roundtrip_unencrypted_rsa_2048() {
 
 #[test]
 fn roundtrip_encrypted_ed25519() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_ed25519(&mut rng, "enc-ed25519@test".to_string());
-    let pem = sk.to_openssh_pem(Some(b"test-passphrase")).unwrap();
+    let pem = sk
+        .to_openssh_pem_with_rng(&mut rng, Some(b"test-passphrase"))
+        .unwrap();
     let parsed = PrivateKey::parse_openssh_pem(&pem, Some(b"test-passphrase")).unwrap();
     assert_eq!(sk.public_key().wire_blob(), parsed.public_key().wire_blob());
     match (&sk, &parsed) {
@@ -380,9 +382,11 @@ fn roundtrip_encrypted_ed25519() {
 
 #[test]
 fn encrypted_wrong_passphrase_rejected() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_ed25519(&mut rng, "wp@test".to_string());
-    let pem = sk.to_openssh_pem(Some(b"right")).unwrap();
+    let pem = sk
+        .to_openssh_pem_with_rng(&mut rng, Some(b"right"))
+        .unwrap();
     let err = PrivateKey::parse_openssh_pem(&pem, Some(b"wrong")).expect_err("should fail");
     match err {
         Error::Crypto(msg) => assert!(msg.contains("passphrase"), "{msg}"),
@@ -418,7 +422,7 @@ fn fingerprint_matches_openssh_cli() {
         }
     }
 
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_ed25519(&mut rng, "fp@test".to_string());
     let pub_line = sk.public_key().to_authorized_keys_line();
     let expected = sk.public_key().sha256_fingerprint();
@@ -472,7 +476,7 @@ fn fingerprint_matches_openssh_cli() {
 
 #[test]
 fn generated_key_signs_and_verifies() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_ed25519(&mut rng, "sv@test".to_string());
     let pub_blob = sk.public_key().wire_blob();
     let hk = sk.into_host_key().unwrap();
@@ -514,9 +518,11 @@ fn empty_passphrase_on_encrypted_key_is_rejected_loudly() {
     // Round-tripping with a real passphrase and then trying to decrypt with
     // Some(b"") must fail with the same "passphrase required" error as None,
     // not with a wrong-passphrase / format error after bcrypt churn.
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_ed25519(&mut rng, "empty-pass@test".to_string());
-    let pem = sk.to_openssh_pem(Some(b"actual-secret")).unwrap();
+    let pem = sk
+        .to_openssh_pem_with_rng(&mut rng, Some(b"actual-secret"))
+        .unwrap();
     let err = PrivateKey::parse_openssh_pem(&pem, Some(b"")).expect_err("empty passphrase");
     match err {
         Error::Crypto(msg) => assert!(
@@ -811,7 +817,9 @@ fn pem_with_swapped_public(sk: &PrivateKey, evil_pub: &PublicKey) -> String {
     let inner_pub = sk.public_key().wire_blob();
     let evil_blob = evil_pub.wire_blob();
     // Build the file the writer would, then patch the public copies.
-    let pem = sk.to_openssh_pem(None).unwrap();
+    let pem = sk
+        .to_openssh_pem_with_rng(&mut crate::test_rng(), None)
+        .unwrap();
     let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
     let raw = base64::decode(body.as_bytes()).unwrap();
     // Outer blob: `string public_blob` right after nkeys.
@@ -876,7 +884,7 @@ fn pem_with_swapped_public(sk: &PrivateKey, evil_pub: &PublicKey) -> String {
 
 #[test]
 fn parse_rejects_public_key_not_derived_from_secret() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     // ed25519: swap in another key's public half (consistently, in both
     // places) — only derivation from the seed can catch this.
     let sk = PrivateKey::generate_ed25519(&mut rng, "victim".to_string());
@@ -907,7 +915,8 @@ fn parse_rejects_public_key_not_derived_from_secret() {
         "got {err:?}"
     );
     // The untouched keys still parse.
-    PrivateKey::parse_openssh_pem(&sk.to_openssh_pem(None).unwrap(), None).unwrap();
+    PrivateKey::parse_openssh_pem(&sk.to_openssh_pem_with_rng(&mut rng, None).unwrap(), None)
+        .unwrap();
     // And the ML-DSA-87 + P-384 composite.
     let sk = PrivateKey::generate_mldsa87_p384(&mut rng, "victim".to_string());
     let other = PrivateKey::generate_mldsa87_p384(&mut rng, "other".to_string()).public_key();
@@ -921,9 +930,9 @@ fn parse_rejects_public_key_not_derived_from_secret() {
 
 #[test]
 fn mldsa44_ed25519_key_roundtrip_and_signatures() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_mldsa44_ed25519(&mut rng, "pq".to_string());
-    let pem = sk.to_openssh_pem(None).unwrap();
+    let pem = sk.to_openssh_pem_with_rng(&mut rng, None).unwrap();
     let back = PrivateKey::parse_openssh_pem(&pem, None).unwrap();
     assert_eq!(back.public_key(), sk.public_key());
     let line = sk.public_key().to_authorized_keys_line();
@@ -938,10 +947,10 @@ fn mldsa44_ed25519_key_roundtrip_and_signatures() {
 
 #[test]
 fn mldsa87_p384_key_roundtrip_and_signatures() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_mldsa87_p384(&mut rng, "cnsa".to_string());
     for pass in [None, Some(&b"secret"[..])] {
-        let pem = sk.to_openssh_pem(pass).unwrap();
+        let pem = sk.to_openssh_pem_with_rng(&mut rng, pass).unwrap();
         let back = PrivateKey::parse_openssh_pem(&pem, pass).unwrap();
         assert_eq!(back.public_key(), sk.public_key());
     }
@@ -990,7 +999,9 @@ fn parse_rejects_rsa_with_inconsistent_private_components() {
         comment: comment.clone(),
     };
     assert!(bad.check_consistency().is_err());
-    let pem = bad.to_openssh_pem(None).unwrap();
+    let pem = bad
+        .to_openssh_pem_with_rng(&mut crate::test_rng(), None)
+        .unwrap();
     assert!(matches!(
         PrivateKey::parse_openssh_pem(&pem, None),
         Err(Error::Format(_))
@@ -1009,7 +1020,9 @@ fn parse_rejects_rsa_with_inconsistent_private_components() {
         comment,
     };
     assert!(bad.check_consistency().is_err());
-    let pem = bad.to_openssh_pem(None).unwrap();
+    let pem = bad
+        .to_openssh_pem_with_rng(&mut crate::test_rng(), None)
+        .unwrap();
     assert!(matches!(
         PrivateKey::parse_openssh_pem(&pem, None),
         Err(Error::Format(_))
@@ -1089,7 +1102,7 @@ fn authorized_keys_options_full_set() {
 
 #[test]
 fn encrypted_pem_and_pkcs8_roundtrip() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let pass = b"correct horse";
     let ed = PrivateKey::generate_ed25519(&mut rng, String::new());
     let ec = PrivateKey::generate_ecdsa(&mut rng, EcdsaCurve::P256, String::new());
@@ -1157,7 +1170,7 @@ fn openssh_key_ciphers_interop() {
 
 #[test]
 fn every_key_cipher_round_trips() {
-    let mut rng = purecrypto::rng::OsRng;
+    let mut rng = crate::test_rng();
     let sk = PrivateKey::generate_ed25519(&mut rng, "c".to_string());
     for cipher in OPENSSH_KEY_CIPHERS {
         let pem = sk
@@ -1213,7 +1226,7 @@ fn fingerprints_with_every_hash() {
 /// (`ssh-mldsa44-ed25519@openssh.com`) still reads, as the new one.
 #[test]
 fn mldsa_old_name_still_reads() {
-    let key = PrivateKey::generate_mldsa44_ed25519(&mut purecrypto::rng::OsRng, String::new());
+    let key = PrivateKey::generate_mldsa44_ed25519(&mut crate::test_rng(), String::new());
     let PublicKey::MlDsa44Ed25519 { raw, .. } = key.public_key() else {
         unreachable!()
     };

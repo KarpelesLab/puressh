@@ -374,7 +374,7 @@ mod tests {
     /// is: one, two or three octets, with and without a sign octet.
     #[test]
     fn pkcs8_iteration_count_is_encoded_at_full_width() {
-        let mut rng = purecrypto::rng::OsRng;
+        let mut rng = crate::test_rng();
         let inner = b"not really a PrivateKeyInfo, any bytes will do";
         for iterations in [
             1u32, 127, 128, 255, 256, 2048, 32_768, 65_535, 65_536, 70_000,
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn pkcs8_writer_uses_a_strong_iteration_count() {
         const { assert!(PKCS8_ITERATIONS >= 600_000) };
-        let mut rng = purecrypto::rng::OsRng;
+        let mut rng = crate::test_rng();
         let inner = b"0123456789abcdef0123456789abcdef";
         let der_bytes = encrypt_pkcs8(&mut rng, inner, b"pw");
         assert_eq!(pkcs8_iterations(&der_bytes), u64::from(PKCS8_ITERATIONS));

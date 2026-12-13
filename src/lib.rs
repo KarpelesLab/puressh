@@ -1,4 +1,5 @@
-#![cfg_attr(not(feature = "std"), no_std)]
+// Unit tests use the standard test harness and prelude even in alloc-only builds.
+#![cfg_attr(not(any(test, feature = "std")), no_std)]
 // No `unsafe` outside the C ABI (`ffi`), the two run-time loader modules
 // (`sk`, `pkcs11`) and the Windows named-pipe transport (`win-ipc` on a
 // Windows target), which carry their own `#[allow(unsafe_code)]`. With none
@@ -80,6 +81,23 @@
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
+
+// Keep exercising the RNG-taking APIs when purecrypto's OsRng is unavailable.
+#[cfg(test)]
+fn test_rng() -> impl purecrypto::rng::CryptoRngCore {
+    #[cfg(feature = "std")]
+    {
+        purecrypto::rng::OsRng
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        // Some tests create a new generator for each handshake, including rekeys.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let nonce = NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes();
+        purecrypto::rng::HmacDrbg::<purecrypto::hash::Sha256>::new(&[42; 32], &nonce, &[])
+    }
+}
 
 pub mod auth;
 pub mod error;

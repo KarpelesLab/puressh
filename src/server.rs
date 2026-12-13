@@ -6021,11 +6021,13 @@ mod tests {
         assert_eq!(decode_terminal_modes(&[1, 0, 0]), []);
     }
     use crate::auth::{AuthAttempt, AuthDecision, Authenticator};
+    #[cfg(feature = "client")]
     use crate::client::{Client, Config as ClientConfig, HostKeyPolicy};
     use crate::hostkey::Ed25519HostKey;
     use crate::transport::kex::KexAlgorithms;
     use crate::transport::{KexRunner, PacketCodec, Role};
     use purecrypto::rng::OsRng;
+    #[cfg(feature = "client")]
     use std::sync::Mutex;
     use std::time::Duration;
 
@@ -6143,6 +6145,7 @@ mod tests {
     /// thread pushes stdout / arms an exit decision; the server thread
     /// drains stdin and polls for exit. `Arc<Mutex<…>>` keeps both sides
     /// honest about visibility without any OS plumbing.
+    #[cfg(feature = "client")]
     struct MemoryShellState {
         /// Bytes the server should ship as CHANNEL_DATA. Drained by
         /// `MemoryShellSession::read`.
@@ -6168,11 +6171,13 @@ mod tests {
         command: Option<String>,
     }
 
+    #[cfg(feature = "client")]
     #[derive(Clone)]
     struct MemoryShell {
         inner: Arc<Mutex<MemoryShellState>>,
     }
 
+    #[cfg(feature = "client")]
     impl MemoryShell {
         fn new() -> Self {
             Self {
@@ -6199,10 +6204,12 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "client")]
     struct MemoryShellHandler {
         shell: MemoryShell,
     }
 
+    #[cfg(feature = "client")]
     impl ShellHandler for MemoryShellHandler {
         fn spawn(
             &self,
@@ -6242,10 +6249,12 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "client")]
     struct MemoryShellSession {
         inner: Arc<Mutex<MemoryShellState>>,
     }
 
+    #[cfg(feature = "client")]
     impl ShellSession for MemoryShellSession {
         fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
             let mut st = self.inner.lock().unwrap();
@@ -6292,6 +6301,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_exec_with_pty_runs_on_the_terminal() {
         // `ssh -t host command`: pty-req then exec must reach
@@ -6348,6 +6358,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_shell_with_pty_and_stdin() {
         // End-to-end exercise of the lib's interactive-shell wiring:
@@ -6451,6 +6462,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_exec_roundtrip() {
         let host_seed = fresh_seed();
@@ -6532,6 +6544,7 @@ mod tests {
     /// `SSH2_MSG_PING` with a `SSH2_MSG_PONG` and that the client silently
     /// drops the PONG: the client sends a PING mid-stream and a following
     /// `exec` still completes cleanly (no mis-dispatch on either side).
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_ping_pong_roundtrip() {
         let host_seed = fresh_seed();
@@ -6613,6 +6626,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_match_user_forbids_publickey() {
         // F5: a `Match User` block sets `PubkeyAuthentication no` for the
@@ -6693,6 +6707,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_forces_rekeys_with_tiny_policy() {
         // A 1-KiB byte threshold makes nearly every CHANNEL_DATA packet (and
@@ -6912,11 +6927,13 @@ mod tests {
     ///
     /// The latched `user` lets the test assert the authenticated identity
     /// reaches the handler unchanged.
+    #[cfg(feature = "client")]
     struct EchoUpperSubsystem {
         captured_name: Arc<Mutex<Option<String>>>,
         captured_user: Arc<Mutex<Option<String>>>,
     }
 
+    #[cfg(feature = "client")]
     impl SubsystemHandler for EchoUpperSubsystem {
         fn handle(
             &self,
@@ -6950,6 +6967,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_subsystem_roundtrip() {
         // Exercise the new `subsystem` channel-request path:
@@ -7050,6 +7068,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_subsystem_unconfigured_refused() {
         // If Config has no subsystem_handler set, a `subsystem` request must
@@ -7134,13 +7153,13 @@ mod tests {
     /// SFTP test can drive the in-process server over a real SSH channel.
     /// Only used by the Unix-only `loopback_sftp_client_roundtrip` test
     /// below — gated to silence dead-code warnings on Windows.
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "client"))]
     struct SftpSubsystem {
         cwd: std::path::PathBuf,
         root: std::path::PathBuf,
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "client"))]
     impl SubsystemHandler for SftpSubsystem {
         fn handle(
             &self,
@@ -7172,10 +7191,10 @@ mod tests {
     /// `cargo test` workers without pulling in a tempfile dep — mirrors the
     /// pattern in `src/sftp/tests.rs`. Only used by the Unix-only test
     /// below; gated to silence dead-code warnings on Windows.
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "client"))]
     struct SftpTempDir(std::path::PathBuf);
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "client"))]
     impl SftpTempDir {
         fn new(tag: &str) -> Self {
             let dir = std::env::temp_dir().join(format!(
@@ -7194,7 +7213,7 @@ mod tests {
             &self.0
         }
     }
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "client"))]
     impl Drop for SftpTempDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -7208,7 +7227,7 @@ mod tests {
     // them at `/`. On Windows the roundtrip is therefore lossy by design —
     // SFTP semantics over a non-POSIX filesystem aren't a target use case
     // for this end-to-end test.
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "client"))]
     #[test]
     fn loopback_sftp_client_roundtrip() {
         // End-to-end: Client::sftp() opens a channel, requests subsystem
@@ -7363,6 +7382,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_direct_tcpip_round_trip() {
         // End-to-end exercise of the direct-tcpip server-side path:
@@ -7488,6 +7508,7 @@ mod tests {
     #[test]
     // Whole test exercises the deprecated borrow-based open_direct_tcpip;
     // SharedClient is covered by its own integration tests.
+    #[cfg(feature = "client")]
     #[allow(deprecated)]
     fn loopback_direct_tcpip_unconfigured_refused() {
         // Without a direct_tcpip_handler attached the channel-open must be
@@ -7568,6 +7589,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_tcpip_forward_round_trip() {
         // End-to-end exercise of the full ssh -R path:
@@ -7735,6 +7757,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn c2_tcpip_forward_bindings_capped_per_connection() {
         // A connection may hold at most `max_forward_bindings` live remote
@@ -7814,6 +7837,7 @@ mod tests {
         w7_finish(client, server_thread, server_done);
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_tcpip_forward_unconfigured_refused() {
         // Without a tcpip_forward_handler attached the global request
@@ -7892,6 +7916,7 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn loopback_serve_context_direct_tcpip_round_trip() {
         // End-to-end exercise of the outbound side of the multi-channel
@@ -8872,7 +8897,9 @@ mod tests {
     /// A command handler that echoes the command it was asked to run, so a
     /// test can assert which command actually reached the handler (used to
     /// verify ForceCommand overrides the client's command).
+    #[cfg(feature = "client")]
     struct EchoCommandHandler;
+    #[cfg(feature = "client")]
     impl CommandHandler for EchoCommandHandler {
         fn handle(&self, _user: &str, env: &SessionEnv, command: &str) -> ExecResult {
             // Surface both the command run and SSH_ORIGINAL_COMMAND so the test
@@ -8889,6 +8916,7 @@ mod tests {
     /// Boot an in-process SSH server with the given policy text and command
     /// handler, returning an authenticated client plus the join handle and
     /// done-flag for the single-connection server thread.
+    #[cfg(feature = "client")]
     #[allow(clippy::type_complexity)]
     fn w7_server_and_client(
         policy_src: &str,
@@ -8951,6 +8979,7 @@ mod tests {
         (client, server_thread, server_done)
     }
 
+    #[cfg(feature = "client")]
     fn w7_finish(
         client: Client,
         server_thread: thread::JoinHandle<Result<()>>,
@@ -8994,6 +9023,7 @@ mod tests {
 
     // ---- S2: ForceCommand must also govern `subsystem` requests -----------
 
+    #[cfg(feature = "client")]
     #[test]
     fn s2_force_command_applies_to_subsystem_request() {
         // A user confined by ForceCommand must not be able to sidestep it
@@ -9007,6 +9037,7 @@ mod tests {
         w7_finish(client, st, sd);
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn s2_force_command_internal_sftp_pins_subsystem_name() {
         // `ForceCommand internal-sftp` routes every subsystem request to the
@@ -9072,6 +9103,7 @@ mod tests {
         assert_eq!(captured_user.lock().unwrap().as_deref(), Some("s2-user"));
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn w7_force_command_overrides_exec() {
         let (mut client, st, sd) = w7_server_and_client("ForceCommand /forced/cmd\n", false);
@@ -9087,6 +9119,7 @@ mod tests {
         w7_finish(client, st, sd);
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn w7_force_command_match_conditional() {
         // ForceCommand only for w7-user (which is who authenticates).
@@ -9102,9 +9135,11 @@ mod tests {
     /// the command + `SSH_ORIGINAL_COMMAND` it was handed. Used to prove a
     /// `ForceCommand` / cert force-command routes through the exec-stream (SCP)
     /// overlay, not just the buffered command handler.
+    #[cfg(feature = "client")]
     struct RecordingScpStream {
         seen: Arc<Mutex<Option<(String, String)>>>,
     }
+    #[cfg(feature = "client")]
     impl ExecStreamHandler for RecordingScpStream {
         fn claims(&self, command: &str) -> bool {
             let t = command.trim_start();
@@ -9125,6 +9160,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn r2_force_command_routes_to_exec_stream_scp() {
         // The SCP path is the exec-stream overlay. A `ForceCommand` set to an
@@ -9195,6 +9231,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn no_more_sessions_disconnects_on_next_session_open() {
         let (mut client, st, _sd) = w7_server_and_client("", false);
@@ -9221,6 +9258,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn no_more_sessions_reply_when_asked() {
         let (mut client, st, sd) = w7_server_and_client("", false);
@@ -9234,6 +9272,7 @@ mod tests {
         w7_finish(client, st, sd);
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn w7_max_sessions_zero_rejects_session_open() {
         let (mut client, st, sd) = w7_server_and_client("MaxSessions 0\n", false);
@@ -9246,6 +9285,7 @@ mod tests {
         w7_finish(client, st, sd);
     }
 
+    #[cfg(feature = "client")]
     #[test]
     #[allow(deprecated)] // exercises the borrow-based open_direct_tcpip
     fn w7_allow_tcp_forwarding_no_denies_direct() {
@@ -9258,6 +9298,7 @@ mod tests {
         w7_finish(client, st, sd);
     }
 
+    #[cfg(feature = "client")]
     #[test]
     #[allow(deprecated)] // exercises the borrow-based open_direct_tcpip
     fn w7_permit_open_blocks_disallowed_dest() {
@@ -9475,6 +9516,7 @@ mod tests {
         assert!(rt.pending_ingress.is_empty());
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn cancel_tcpip_forward_refuses_a_binding_this_connection_does_not_own() {
         let host_seed = fresh_seed();

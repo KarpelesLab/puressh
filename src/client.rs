@@ -36,7 +36,7 @@ use crate::known_hosts::{KnownHosts, LookupResult};
 use crate::sftp::SftpClient;
 pub use crate::stream::{ChannelEgress, ChannelStream};
 use crate::transport::kex::{defaults, is_strict_kex_marker};
-#[cfg(any(test, feature = "multichannel"))]
+#[cfg(any(feature = "multichannel", all(test, feature = "server")))]
 use crate::transport::ping::encode_ping;
 use crate::transport::{KexAlgorithmsOwned, KexInit, KexRunner};
 
@@ -3108,7 +3108,7 @@ impl Client {
     /// which the read loop drops. Used as constant-rate "chaff" by the
     /// `ObscureKeystrokeTiming` sender in the `ssh` binary. Must not be
     /// called while a KEX is in flight.
-    #[cfg(any(test, feature = "multichannel"))]
+    #[cfg(any(feature = "multichannel", all(test, feature = "server")))]
     pub(crate) fn send_transport_ping(&mut self, data: &[u8]) -> Result<()> {
         let ping = encode_ping(data);
         self.write_payload(&ping)

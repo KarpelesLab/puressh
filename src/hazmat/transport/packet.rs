@@ -293,13 +293,13 @@ impl PacketCodec {
 
     /// Test-only: whether the outbound compressor is currently active
     /// (compressing) vs. in delayed pass-through mode.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "compress"))]
     pub(crate) fn outbound_compress_is_active_for_test(&self) -> bool {
         self.outbound_compress.active()
     }
 
     /// Test-only: whether the inbound decompressor is currently active.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "compress"))]
     pub(crate) fn inbound_decompress_is_active_for_test(&self) -> bool {
         self.inbound_decompress.active()
     }
@@ -795,10 +795,9 @@ mod tests {
     use super::*;
     use crate::cipher::cipher_by_name;
     use crate::mac::mac_by_name;
-    use purecrypto::rng::OsRng;
 
     fn round_trip(enc: &mut PacketCodec, dec: &mut PacketCodec, payload: &[u8]) {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let frame = enc.encode(payload, &mut rng).unwrap();
         let (got, consumed) = dec.decode(&frame).unwrap().expect("full frame");
         assert_eq!(consumed, frame.len());
@@ -914,7 +913,7 @@ mod tests {
         let mut a = PacketCodec::new();
         let mut b = PacketCodec::new();
         install_ctr(&mut a, &mut b, true);
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut wire: Vec<u8> = Vec::new();
         for i in 0..32u32 {
             let payload = vec![i as u8; (i as usize) * 3 + 7];
@@ -937,7 +936,7 @@ mod tests {
         let mut a = PacketCodec::new();
         let mut b = PacketCodec::new();
         install_ctr(&mut a, &mut b, false);
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut frame = a.encode(b"hello world", &mut rng).unwrap();
         let n = frame.len();
         frame[n - 1] ^= 0x01;
@@ -949,7 +948,7 @@ mod tests {
         let mut a = PacketCodec::new();
         let mut b = PacketCodec::new();
         install_ctr(&mut a, &mut b, true);
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut frame = a.encode(b"hello world", &mut rng).unwrap();
         let n = frame.len();
         frame[n - 1] ^= 0x80;
@@ -961,7 +960,7 @@ mod tests {
         let mut a = PacketCodec::new();
         let mut b = PacketCodec::new();
         install_gcm(&mut a, &mut b);
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut frame = a.encode(b"gcm-data", &mut rng).unwrap();
         let n = frame.len();
         frame[n - 1] ^= 0x01;
@@ -973,7 +972,7 @@ mod tests {
         let mut a = PacketCodec::new();
         let mut b = PacketCodec::new();
         install_chachapoly(&mut a, &mut b);
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut frame = a.encode(b"chacha-data", &mut rng).unwrap();
         let n = frame.len();
         frame[n - 1] ^= 0x01;
@@ -1025,7 +1024,7 @@ mod tests {
         // Larger than MAX_ENCODABLE_PAYLOAD (~MAX_PACKET_LEN - 256).
         let payload = vec![0u8; MAX_PACKET_LEN as usize];
         let mut codec = PacketCodec::new();
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let err = codec.encode(&payload, &mut rng).unwrap_err();
         match err {
             Error::Protocol(msg) => assert_eq!(msg, "payload exceeds encoder limit"),
@@ -1088,7 +1087,7 @@ mod tests {
         let mut a = PacketCodec::new();
         let mut b = PacketCodec::new();
         install_ctr(&mut a, &mut b, false);
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let frame = a.encode(b"some payload", &mut rng).unwrap();
         for cut in 1..frame.len() {
             let r = b.decode(&frame[..cut]).unwrap();
@@ -1104,7 +1103,7 @@ mod tests {
         let mut a = PacketCodec::new();
         let mut b = PacketCodec::new();
         install_ctr(&mut a, &mut b, true);
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut wire_total = 0u64;
         for n in [16usize, 100, 1024] {
             let payload: Vec<u8> = (0..n).map(|i| (i & 0xff) as u8).collect();
@@ -1128,7 +1127,7 @@ mod tests {
         a.install_outbound_compress(compress_by_name("zlib").unwrap());
         b.install_inbound_decompress(decompress_by_name("zlib").unwrap());
 
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         // A highly-compressible payload to confirm compression really ran.
         let payload = vec![b'a'; 4096];
         let frame = a.encode(&payload, &mut rng).unwrap();
@@ -1156,7 +1155,7 @@ mod tests {
 
         // Pre-activation: pass-through (matches what the codec must do during
         // the userauth phase for `zlib@openssh.com`).
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let pre = vec![b'x'; 64];
         let frame_pre = a.encode(&pre, &mut rng).unwrap();
         let (got_pre, _) = b.decode(&frame_pre).unwrap().expect("pre");
@@ -1187,7 +1186,7 @@ mod tests {
         install_chachapoly(&mut a, &mut b);
         a.install_outbound_compress(compress_by_name("zlib").unwrap());
         b.install_inbound_decompress(decompress_by_name("zlib").unwrap());
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let payload = vec![b'q'; 4096];
 
         // Exchange a few packets so both DEFLATE streams build a shared
@@ -1253,7 +1252,7 @@ mod tests {
     /// the counter's, so the codec must keep going rather than fail.
     #[test]
     fn sequence_numbers_wrap_to_zero() {
-        let mut rng = OsRng;
+        let mut rng = crate::test_rng();
         let mut enc = PacketCodec::new();
         let mut dec = PacketCodec::new();
         enc.seq_out = u32::MAX;

@@ -3872,7 +3872,7 @@ Match exec true
 
     #[cfg(unix)]
     #[test]
-    fn match_exec_enabled_runs_command() {
+    fn match_exec_enabled_runs_command_only_with_std() {
         // Use the shell builtins `true` / `false` (not the `/bin/true`
         // / `/bin/false` binaries) so the test is portable: macOS
         // runners ship coreutils-style helpers at `/usr/bin/true` and
@@ -3886,7 +3886,8 @@ Match exec true
 ";
         let cfg = SshClientConfig::parse(src).unwrap().enable_match_exec(true);
         assert!(cfg.is_match_exec_enabled());
-        assert_eq!(cfg.lookup("anything").port, Some(4242));
+        let expected = cfg!(feature = "std").then_some(4242);
+        assert_eq!(cfg.lookup("anything").port, expected);
 
         let src_false = "\
 Match exec false

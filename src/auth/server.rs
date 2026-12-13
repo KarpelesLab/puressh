@@ -1565,7 +1565,7 @@ mod tests {
     fn pubkey_post_quantum_only_refuses_classical_keys() {
         let sid = [9u8; 32];
         let ed = crate::hostkey::Ed25519HostKey::from_seed([3; 32]);
-        let mut rng = purecrypto::rng::OsRng;
+        let mut rng = crate::test_rng();
         let pq = crate::hostkey::MlDsa87P384HostKey::from_private(
             *crate::hostkey::mldsa87p384::generate_private(&mut rng),
         )

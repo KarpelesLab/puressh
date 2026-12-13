@@ -18,9 +18,40 @@
 //!
 //! [SftpServerSession]: super::server::SftpServerSession
 
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use super::types::{FxpStatus, SftpError};
+
+/// SFTP v3 paths and Unix names are both byte strings. On other platforms
+/// require UTF-8 in both directions so distinct names stay distinct.
+pub(super) fn wire_path(raw: &[u8]) -> Result<&Path, SftpError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(Path::new(std::ffi::OsStr::from_bytes(raw)))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(raw)
+            .map(Path::new)
+            .map_err(|_| SftpError::status(FxpStatus::BadMessage))
+    }
+}
+
+pub(super) fn path_bytes(name: OsString) -> Result<Vec<u8>, SftpError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Ok(name.into_vec())
+    }
+    #[cfg(not(unix))]
+    {
+        name.into_string()
+            .map(String::into_bytes)
+            .map_err(|_| SftpError::status_msg(FxpStatus::Failure, "unrepresentable file name"))
+    }
+}
 
 /// Lexically normalise `p`: collapse `.` and `..` components, strip
 /// duplicate separators. Does **not** touch the filesystem (no symlinks
@@ -51,11 +82,6 @@ pub fn lexically_clean(p: &Path) -> PathBuf {
 /// Resolve `raw` (which the SFTP peer sent as bytes) against `cwd`, returning
 /// an absolute lexically-clean path. If `root` is set, the resolved path
 /// must lie inside it; otherwise this returns [`FxpStatus::PermissionDenied`].
-///
-/// Bytes that aren't valid UTF-8 currently fail with [`FxpStatus::BadMessage`].
-/// SFTP v3 itself is byte-oriented, but `std::path` on Unix is `OsStr`-based;
-/// supporting non-UTF-8 bytes here would need `OsStrExt::from_bytes` and a
-/// `cfg(unix)` gate. We'll add that when we need it.
 #[cfg(test)]
 fn resolve(cwd: &Path, raw: &[u8], root: Option<&Path>) -> Result<PathBuf, SftpError> {
     resolve_in(cwd, raw, root, false)
@@ -72,8 +98,7 @@ pub fn resolve_in(
     root: Option<&Path>,
     jail_relative: bool,
 ) -> Result<PathBuf, SftpError> {
-    let s = std::str::from_utf8(raw).map_err(|_| SftpError::status(FxpStatus::BadMessage))?;
-    let p = Path::new(s);
+    let p = wire_path(raw)?;
 
     // `has_root`, not `is_absolute`: SFTP paths are POSIX paths, and on
     // Windows `/a/b` has a root but, lacking a drive, is not "absolute".

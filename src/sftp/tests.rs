@@ -175,6 +175,50 @@ fn realpath_normalises() {
 }
 
 #[test]
+fn non_utf8_names_round_trip_as_distinct_bytes() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let tmp = TempDir::new("bytes");
+    let (a, b) = pair();
+    let opts = SftpServerOptions::new(tmp.path()).with_root(tmp.path());
+    let h = spawn_server(opts, a);
+    let mut client = SftpClient::new(b).unwrap();
+    let names = [b"file\xfe", b"file\xff"];
+    for name in names {
+        let file = client
+            .open(name, FXF_WRITE | FXF_CREAT, Attrs::default())
+            .unwrap();
+        client.write(&file, 0, name).unwrap();
+        client.close(&file).unwrap();
+        assert_eq!(
+            fs::read(tmp.path().join(OsStr::from_bytes(name))).unwrap(),
+            name
+        );
+    }
+
+    let dir = client.opendir(b".").unwrap();
+    let mut listed = Vec::new();
+    while let Some(entries) = client.readdir(&dir).unwrap() {
+        for entry in entries {
+            let absolute = client.realpath(&entry.filename).unwrap();
+            assert_eq!(absolute, [b"/".as_slice(), &entry.filename].concat());
+            let file = client.open(&absolute, FXF_READ, Attrs::default()).unwrap();
+            assert_eq!(client.read(&file, 0, 64).unwrap(), entry.filename);
+            client.close(&file).unwrap();
+            listed.push(entry.filename);
+        }
+    }
+    client.close(&dir).unwrap();
+    listed.sort();
+    assert_eq!(listed, names);
+    client.symlink(names[0], b"link").unwrap();
+    assert_eq!(client.readlink(b"link").unwrap(), names[0]);
+    drop(client);
+    h.join().unwrap();
+}
+
+#[test]
 fn symlink_and_readlink() {
     let tmp = TempDir::new("symlink");
     fs::write(tmp.path().join("target"), b"x").unwrap();

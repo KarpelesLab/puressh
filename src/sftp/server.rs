@@ -17,7 +17,7 @@ use super::extensions::{
     EXT_USERS_GROUPS_BY_ID,
 };
 use super::packet::{self, Packet, read_packet, write_packet};
-use super::path::{is_inside, lexically_clean, resolve_in};
+use super::path::{is_inside, lexically_clean, path_bytes, resolve_in, wire_path};
 use super::types::{
     Attrs, FXF_APPEND, FXF_CREAT, FXF_EXCL, FXF_READ, FXF_TRUNC, FXF_WRITE, FxpStatus, NameEntry,
     SFTP_VERSION, SftpError,
@@ -592,7 +592,7 @@ impl SftpServerSession {
             for _ in 0..128 {
                 match it.next() {
                     Some(Ok(de)) => {
-                        let filename = de.file_name().to_string_lossy().into_owned().into_bytes();
+                        let filename = path_bytes(de.file_name())?;
                         let md = match de.metadata() {
                             Ok(m) => m,
                             Err(_) => continue,
@@ -684,7 +684,7 @@ impl SftpServerSession {
         } else {
             p
         };
-        let bytes = display.to_string_lossy().into_owned().into_bytes();
+        let bytes = path_bytes(display.into_os_string())?;
         let entry = NameEntry {
             filename: bytes.clone(),
             longname: bytes,
@@ -773,7 +773,7 @@ impl SftpServerSession {
                 }
             }
         };
-        let bytes = display.to_string_lossy().into_owned().into_bytes();
+        let bytes = path_bytes(display.into_os_string())?;
         Ok(Packet::Name {
             id,
             entries: vec![NameEntry {
@@ -795,8 +795,7 @@ impl SftpServerSession {
         // the jail; the target is stored verbatim in the symlink, as POSIX
         // doesn't require it to exist or be inside any tree.
         let link = self.resolve(&link_path)?;
-        let target_s = std::str::from_utf8(&target_path)
-            .map_err(|_| SftpError::status(FxpStatus::BadMessage))?;
+        let target = wire_path(&target_path)?;
         // When a jail is configured, refuse absolute targets and any
         // relative target containing a `..` component, so every symlink
         // created through this session points strictly *downward* from
@@ -813,15 +812,14 @@ impl SftpServerSession {
         // they are chained with or wherever they are moved. A full fix
         // would resolve every path with `openat2(RESOLVE_BENEATH)`.
         if self.opts.root.is_some() {
-            let target_path_obj = Path::new(target_s);
-            if target_path_obj.is_absolute() {
+            if target.is_absolute() {
                 return Ok(status_pkt(
                     id,
                     FxpStatus::PermissionDenied,
                     "absolute symlink target rejected by jail",
                 ));
             }
-            if target_path_obj
+            if target
                 .components()
                 .any(|c| matches!(c, std::path::Component::ParentDir))
             {
@@ -834,12 +832,12 @@ impl SftpServerSession {
         }
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(target_s, &link)?;
+            std::os::unix::fs::symlink(target, &link)?;
             Ok(status_ok(id))
         }
         #[cfg(not(unix))]
         {
-            let _ = (target_s, link);
+            let _ = (target, link);
             Ok(status_pkt(id, FxpStatus::OpUnsupported, "symlink"))
         }
     }
@@ -997,7 +995,7 @@ impl SftpServerSession {
                 let home = self
                     .home_in_jail(&String::from_utf8_lossy(user))
                     .ok_or_else(|| SftpError::status_msg(FxpStatus::NoSuchFile, "no such user"))?;
-                let mut p = home.to_string_lossy().into_owned().into_bytes();
+                let mut p = path_bytes(home.into_os_string())?;
                 if !tail.is_empty() {
                     p.push(b'/');
                     p.extend_from_slice(tail);
@@ -1016,7 +1014,7 @@ impl SftpServerSession {
         match self.home_in_jail(&user) {
             // Through `realpath`, so a jailed client sees the home relative
             // to the jail root (under `hide_jail_in_realpath`).
-            Some(home) => self.op_realpath(id, home.to_string_lossy().into_owned().into_bytes()),
+            Some(home) => self.op_realpath(id, path_bytes(home.into_os_string())?),
             None => Ok(status_pkt(id, FxpStatus::NoSuchFile, "no such user")),
         }
     }

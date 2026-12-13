@@ -2278,10 +2278,14 @@ fn classify_accept_error(e: &std::io::Error) -> AcceptFailure {
         _ => {}
     }
     #[cfg(unix)]
-    if let Some(code) = e.raw_os_error()
-        && (code == libc::EBADF || code == libc::ENOTSOCK || code == libc::EINVAL)
     {
-        return AcceptFailure::Fatal;
+        use nix::errno::Errno;
+        if matches!(
+            e.raw_os_error().map(Errno::from_raw),
+            Some(Errno::EBADF | Errno::ENOTSOCK | Errno::EINVAL)
+        ) {
+            return AcceptFailure::Fatal;
+        }
     }
     #[cfg(windows)]
     if let Some(code) = e.raw_os_error() {
@@ -8253,23 +8257,24 @@ mod tests {
         );
         #[cfg(unix)]
         {
-            for code in [libc::ECONNABORTED, libc::EINTR] {
+            use nix::errno::Errno;
+            for code in [Errno::ECONNABORTED, Errno::EINTR] {
                 assert_eq!(
-                    classify_accept_error(&IoError::from_raw_os_error(code)),
+                    classify_accept_error(&IoError::from(code)),
                     AcceptFailure::Retry,
                     "errno {code}"
                 );
             }
-            for code in [libc::EMFILE, libc::ENFILE, libc::ENOBUFS, libc::ENOMEM] {
+            for code in [Errno::EMFILE, Errno::ENFILE, Errno::ENOBUFS, Errno::ENOMEM] {
                 assert_eq!(
-                    classify_accept_error(&IoError::from_raw_os_error(code)),
+                    classify_accept_error(&IoError::from(code)),
                     AcceptFailure::Backoff,
                     "errno {code}"
                 );
             }
-            for code in [libc::EBADF, libc::EINVAL, libc::ENOTSOCK] {
+            for code in [Errno::EBADF, Errno::EINVAL, Errno::ENOTSOCK] {
                 assert_eq!(
-                    classify_accept_error(&IoError::from_raw_os_error(code)),
+                    classify_accept_error(&IoError::from(code)),
                     AcceptFailure::Fatal,
                     "errno {code}"
                 );

@@ -5051,14 +5051,7 @@ fn session_request(command: Option<&str>, subsystem: bool) -> puressh::shared::S
 /// tunnel up.
 #[cfg(unix)]
 fn fork_to_background() -> Result<(), String> {
-    use std::os::fd::{FromRawFd, OwnedFd};
-    let mut fds = [0; 2];
-    // SAFETY: pipe() fills the two-element array.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(format!("pipe: {}", std::io::Error::last_os_error()));
-    }
-    // SAFETY: both descriptors were just created and are owned here.
-    let (rd, wr) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let (mut rd, wr) = std::io::pipe().map_err(|e| format!("pipe: {e}"))?;
     // SAFETY: called while single-threaded (no session or forwarding threads
     // have been started); the child continues with ordinary Rust code.
     match unsafe { libc::fork() } {
@@ -5068,14 +5061,14 @@ fn fork_to_background() -> Result<(), String> {
             // SAFETY: setsid() in the child; failure is harmless.
             unsafe { libc::setsid() };
             if let Ok(mut g) = BACKGROUND_READY.lock() {
-                *g = Some(std::fs::File::from(wr));
+                *g = Some(wr);
             }
             Ok(())
         }
         child => {
             drop(wr);
             let mut b = [0u8; 1];
-            if matches!(std::fs::File::from(rd).read(&mut b), Ok(1)) {
+            if matches!(rd.read(&mut b), Ok(1)) {
                 std::process::exit(0);
             }
             // The child ended before it was ready: its status is ours.
@@ -5094,7 +5087,8 @@ fn fork_to_background() -> Result<(), String> {
 
 /// The `-f` child's end of the pipe its parent waits on.
 #[cfg(unix)]
-static BACKGROUND_READY: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+static BACKGROUND_READY: std::sync::Mutex<Option<std::io::PipeWriter>> =
+    std::sync::Mutex::new(None);
 
 /// Tell the parent of an `ssh -f` that the connection is set up, so it
 /// returns to the shell (no-op otherwise, and after the first call).

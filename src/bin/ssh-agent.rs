@@ -371,13 +371,7 @@ mod imp {
             Ok(n) => n as i32,
             Err(_) => return Err(bad("invalid")),
         };
-        // SAFETY: plain kill(2).
-        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-            return Err(format!(
-                "kill: {}",
-                strerror(&std::io::Error::last_os_error())
-            ));
-        }
+        terminate_agent(pid).map_err(|e| format!("kill: {}", strerror(&e)))?;
         if o.csh {
             print!(
                 "unsetenv SSH_AUTH_SOCK;\nunsetenv SSH_AGENT_PID;\necho Agent pid {pid} killed;\n"
@@ -947,6 +941,19 @@ mod imp {
         }
     }
 
+    fn terminate_agent(pid: i32) -> std::io::Result<()> {
+        #[cfg(has_oscall)]
+        {
+            use oscall::process::unix::{SIGTERM, send_signal};
+            send_signal(pid as u32, SIGTERM).map_err(Into::into)
+        }
+        #[cfg(not(has_oscall))]
+        {
+            use nix::sys::signal::{Signal, kill};
+            kill(nix::unistd::Pid::from_raw(pid), Signal::SIGTERM).map_err(Into::into)
+        }
+    }
+
     fn install_signals() {
         // SAFETY: the handler only stores into an AtomicBool.
         unsafe {
@@ -959,7 +966,9 @@ mod imp {
     }
 
     fn disable_tracing() {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(all(has_oscall, target_os = "linux"))]
+        let _ = oscall::process::linux::set_dumpable(false);
+        #[cfg(all(not(has_oscall), any(target_os = "linux", target_os = "android")))]
         // SAFETY: PR_SET_DUMPABLE takes plain integer arguments.
         unsafe {
             libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
@@ -1139,8 +1148,7 @@ mod imp {
                     .env("SSH_AUTH_SOCK", &sock)
                     .env("SSH_AGENT_PID", child.to_string())
                     .exec();
-                // SAFETY: plain kill(2) of our own child.
-                unsafe { libc::kill(child, libc::SIGTERM) };
+                let _ = terminate_agent(child);
                 Err(Exit::Fail(format!("{}: {}", o.command[0], strerror(&err))))
             }
         }

@@ -2011,23 +2011,8 @@ static SYSLOG_THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(No
 #[allow(dead_code)] // ssh only
 pub fn log_to_syslog(ident: &'static std::ffi::CStr, facility: libc::c_int) -> Result<(), String> {
     use std::io::BufRead;
-    use std::os::fd::{AsFd, FromRawFd};
-    let mut fds = [0 as libc::c_int; 2];
-    // SAFETY: pipe(2) fills two descriptors we then own.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(format!("-y: pipe: {}", std::io::Error::last_os_error()));
-    }
-    // SAFETY: both are fresh descriptors from pipe(2).
-    let (rd, wr) = unsafe {
-        (
-            std::fs::File::from_raw_fd(fds[0]),
-            std::fs::File::from_raw_fd(fds[1]),
-        )
-    };
-    for fd in fds {
-        // SAFETY: fcntl on our own descriptor.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
+    use std::os::fd::AsFd;
+    let (rd, wr) = std::io::pipe().map_err(|e| format!("-y: pipe: {e}"))?;
     if ORIGINAL_STDERR.get().is_none() {
         let saved = std::io::stderr()
             .as_fd()

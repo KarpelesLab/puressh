@@ -9999,6 +9999,9 @@ mod imp {
         // breaks PAM modules (pam_loginuid) that user's sessions go through.
         #[cfg(any(target_os = "linux", target_os = "android"))]
         if nix::unistd::geteuid().is_root() {
+            #[cfg(has_oscall)]
+            let _ = oscall::process::linux::set_dumpable(false);
+            #[cfg(not(has_oscall))]
             // SAFETY: PR_SET_DUMPABLE takes plain integer arguments.
             unsafe {
                 libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
@@ -10009,6 +10012,17 @@ mod imp {
 
         // The parent holds a pipe per live connection (login records): use
         // the whole open-file allowance (systemd's soft default is 1024).
+        #[cfg(has_oscall)]
+        {
+            use oscall::process::unix::{Resource, limit, set_limit};
+            if let Ok(mut lim) = limit(Resource::OpenFiles)
+                && lim.soft != lim.hard
+            {
+                lim.soft = lim.hard;
+                let _ = set_limit(Resource::OpenFiles, lim);
+            }
+        }
+        #[cfg(not(has_oscall))]
         // SAFETY: getrlimit/setrlimit on a local, fully initialised struct.
         unsafe {
             let mut lim: libc::rlimit = std::mem::zeroed();
